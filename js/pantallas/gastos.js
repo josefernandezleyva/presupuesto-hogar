@@ -2,7 +2,8 @@ import * as L from '../logic.js';
 import * as ops from '../ops.js';
 import { esc, fechaCorta, r2, num, nombreMes, hoy } from '../util.js';
 import { tituloGrande, tabbar, avatar, dinero, vacio, icono } from '../ui.js';
-import { puntoCat, placaCat, sinMonto, marcarPagado, pedirAnular } from './comun.js';
+import { puntoCat, placaCat, sinMonto, marcarPagado, pedirAnular, miniAdjunto } from './comun.js';
+import { pintarMiniaturas } from '../evidencia.js';
 import { segmentado } from '../ui.js';
 
 /** 3.1 · Filtros activos (tipo, categoría y persona; todos en la hoja «Filtros»). */
@@ -88,9 +89,11 @@ export default {
     box.closest('main')?.classList.toggle('buscando', !!String(c.estado.q || '').trim());
     box.innerHTML = listaHtml(c);
     deslizar(box);
+    pintarMiniaturas(box);
   },
-  montar(raiz) { deslizar(raiz); },
+  montar(raiz) { deslizar(raiz); pintarMiniaturas(raiz); },
   acciones: {
+    'ver-adj'(c, d, el, ev) { ev?.preventDefault(); c.ir(`adjunto/${encodeURIComponent(d.id)}?n=0`); },
     filtros(c) {
       const { S, estado: e } = c;
       const cats = L.categorias(S, { todas: true });
@@ -187,9 +190,10 @@ function item(c, g, cerrado, { fecha = false } = {}) {
   const fila = `<div class="gitem${cerrado ? '' : ' sw-cont'}">
     <a class="gitem-m" href="#/ver/${esc(g.id)}">
       <span class="placa-av">${placaCat(cat, 38)}${avatar(L.persona(S, g.pagado_por), 18)}</span>
-      <span class="row-m"><span class="row-t">${esc(g.nota || cat?.nombre || 'Gasto')}${g.evidencia_id ? ` <span class="clip" aria-label="Tiene foto">${icono('foto', 14)}</span>` : ''}</span>
+      <span class="row-m"><span class="row-t">${esc(g.nota || cat?.nombre || 'Gasto')}</span>
       ${etiqueta ? `<span class="row-est">${etiqueta}</span>` : ''}
       <span class="row-s">${g.nota ? esc(cat?.nombre || '') + ' · ' : ''}${sub}</span></span>
+      ${miniAdjunto(g)}
       <span class="amt num">${sinMonto(g) ? '<span class="por-def">Por definir</span>' : `${dinero(num(g.monto), { moneda: g.moneda })}${g.moneda !== 'PEN' ? `<span class="row-s">${dinero(g.monto_soles)}</span>` : ''}${tuParte(c, g)}`}</span>
     </a>
     ${prog && !cerrado && !fecha ? `<button class="pagar-c" data-a="confirmar" data-id="${esc(g.id)}" aria-label="Marcar ${esc(titulo)} como pagado" title="Marcar como pagado">${icono('check', 20)}</button>` : ''}

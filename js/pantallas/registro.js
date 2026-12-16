@@ -531,25 +531,67 @@ function refrescar(c, { sugs = true } = {}) {
   const sm = document.querySelector('.sin-monto-i'); if (sm) sm.textContent = parseMonto(c.estado.monto) > 0 ? 'Monto de cada mes.' : '¿Aún no sabes el monto? Déjalo en 0: queda como recordatorio «por pagar» cada mes y lo completas cuando llegue el recibo.';
 }
 
-function conEvidencia(c, g) {
-  const e = c.estado;
-  return !!(e.ev || (!e.evQuitar && (g?.evidencia_id || e.evPend)));
+function conEvidencia(c) {
+  return (c.estado.adj || []).length > 0;
 }
 
+const etiquetaDe = (it) => it.l || evid.ETIQUETAS[0];
+
+/** 3.6 · Adjuntos del gasto: cuadrícula con miniatura, estado, etiqueta (un toque la cambia) y botón para quitar. */
 function evCardHtml(c, g, bloqueado) {
   const e = c.estado;
-  if (!conEvidencia(c, g)) return '';
-  const src = e.ev ? evid.urlDe(e.ev) : (e.evPreview || '');
-  const info = e.ev ? `${evid.tamanoKB(e.ev)} KB · se sube a Drive al guardar`
-    : e.evError ? e.evError
-    : e.evPend ? (evid.estadoCola.error ? mensajeError(evid.estadoCola.error) : 'Se sube a Drive al volver la conexión')
-    : src ? 'Guardada en Drive' : 'Cargando…';
-  return `<section class="card ev-card">
-    <button type="button" class="ev-thumb-b" data-a="verEv" aria-label="Ver la foto" ${src ? '' : 'disabled'}>${src ? `<img class="ev-thumb" alt="Evidencia del gasto" src="${src}">` : `<span class="ev-thumb ev-vacio">${icono('foto', 22)}</span>`}</button>
-    <span class="row-m"><span class="row-t">${e.ev ? 'Foto lista' : 'Foto del gasto'}</span><span class="row-s${e.evError ? ' bad-t' : ''}">${esc(info)}</span></span>
-    ${!bloqueado ? `<label class="link">Cambiar<input type="file" accept="image/*" data-file="ev" class="sr" aria-label="Cambiar la foto"></label>
-    <button type="button" class="link bad-t" data-a="quitarEv">Quitar</button>` : ''}
+  const adj = e.adj || [];
+  if (!adj.length) return '';
+  const estado = (it) => it.t === 'nuevo' ? ['Nuevo', 'u'] : it.t === 'esp' ? [evid.estadoCola.error ? 'No subió' : 'En espera', 'w'] : ['Listo', ''];
+  const tile = (it, i) => {
+    const [txt, k] = estado(it);
+    const mini = it.t === 'ok' ? `data-mini="${esc(it.id)}"${evid.miniSync(it.id) ? ` style="background-image:url(${evid.miniSync(it.id)})"` : ''}` : it.th ? `style="background-image:url(${it.th})"` : '';
+    return `<div class="adj-i">
+      <button type="button" class="adj-img${it.t !== 'ok' && it.th ? ' con-img' : ''}${it.t === 'ok' && evid.miniSync(it.id) ? ' con-img' : ''}" ${mini} data-a="verEv" data-i="${i}" aria-label="Ver ${esc(etiquetaDe(it).toLowerCase())} ${i + 1} de ${adj.length}"><span class="adj-ic">${icono('foto', 22)}</span></button>
+      <span class="adj-st ${k}">${esc(txt)}</span>
+      ${!bloqueado ? `<button type="button" class="adj-x" data-a="quitarEv" data-i="${i}" aria-label="Quitar adjunto ${i + 1}">${icono('cerrar', 12)}</button>` : ''}
+      ${!bloqueado ? `<button type="button" class="adj-l" data-a="etiquetaEv" data-i="${i}" aria-label="Cambiar etiqueta: ${esc(etiquetaDe(it))}">${esc(etiquetaDe(it))}</button>` : `<span class="adj-l fijo">${esc(etiquetaDe(it))}</span>`}
+    </div>`;
+  };
+  const err = e.evError || (evid.estadoCola.error && adj.some((x) => x.t === 'esp') ? mensajeError(evid.estadoCola.error) : '');
+  return `<section class="card adj-card">
+    <div class="adj-cab"><span class="row-t">Adjuntos</span><span class="row-s">${adj.length} de ${evid.MAX} · los ve todo el hogar</span></div>
+    <div class="adj-grid">${adj.map(tile).join('')}</div>
+    ${err ? `<p class="xs bad-t">${esc(err)}</p>` : ''}
+    ${!bloqueado && adj.length < evid.MAX ? `<label class="btn sec adj-add">${icono('foto', 18)} Agregar otro adjunto<input type="file" accept="image/*" multiple data-file="ev" class="sr" aria-label="Agregar otro adjunto"></label>` : ''}
   </section>`;
+}
+
+/**
+ * 3.6 · Aplica los adjuntos del formulario al guardar:
+ * quita los que se sacaron, fija etiquetas y orden de los ya subidos, y pone en cola los nuevos.
+ * `origen` es el gasto del que se editaron (distinto de `gid` cuando un pago único pasa a cuotas o mensual).
+ */
+function guardarAdjuntos(e, gid, nombre, origen) {
+  const adj = e.adj;
+  if (adj === undefined) return;
+  // Si se guardó antes de que cargaran los adjuntos del gasto, no se toca lo que ya tiene: solo se agregan los nuevos.
+  const cargado = !origen || e.adjOrig !== undefined;
+  (async () => {
+    if (!cargado) {
+      let k = 0;
+      for (const x of adj.filter((y) => y.t === 'nuevo')) { k++; await evid.encolar(gid, x.ev, nombre.replace(/\.jpg$/, ` (${k}).jpg`), { etiqueta: x.l || '' }); }
+      return;
+    }
+    const mantener = new Set(adj.filter((x) => x.t === 'esp').map((x) => x.clave));
+    for (const p of await evid.enEspera(origen || gid)) if (!mantener.has(p.clave)) await evid.quitarEnEspera(p.clave);
+    if (origen && origen !== gid) await evid.mover(origen, gid);
+    if (origen) {
+      const fila = st.fila('Gastos', gid);
+      const previos = new Map(evid.listar(fila).map((x) => [x.id, x]));
+      evid.fijarLista(gid, adj.filter((x) => x.t === 'ok').map((x) => ({ ...(previos.get(x.id) || { id: x.id }), l: x.l || '' })));
+    }
+    let n = 0;
+    for (const x of adj.filter((x) => x.t === 'nuevo')) {
+      n++;
+      await evid.encolar(gid, x.ev, n > 1 || adj.length > 1 ? nombre.replace(/\.jpg$/, ` (${adj.indexOf(x) + 1}).jpg`) : nombre, { etiqueta: x.l || '' });
+    }
+  })().catch((err) => console.error(err));
 }
 
 function textoGuardar(c) {
@@ -606,7 +648,7 @@ const pantalla = {
     const pagador = L.persona(S, e.pagado_por);
     const catSel = L.categoria(S, e.categoria_id);
     const dis = bloqueado ? 'disabled' : '';
-    const tieneEv = conEvidencia(c, g);
+    const tieneEv = conEvidencia(c);
     const nombreCorto = pagador?.alias || pagador?.nombre?.split(' ')[0] || '';
     const flecha = bloqueado ? '' : `<span class="f31-ir" aria-hidden="true">${icono('adelante', 16)}</span>`;
     // 3.1 · Filas de detalle como en el prototipo: etiqueta a la izquierda, valor a la derecha.
@@ -677,8 +719,8 @@ const pantalla = {
           <span class="f31-k" id="pago-t">¿Ya se pagó?</span>${segmentado('pagado', [{ v: '1', l: 'Pagado' }, { v: '0', l: 'Por pagar' }], e.pagado, '¿Ya se pagó?')}
         </div>
         <p class="xs muted f31-nota" id="pagoInfo">${pagoInfo(c, plan)}</p>` : ''}
-        <label class="f31 pill-file${tieneEv ? ' on' : ''}${bloqueado ? ' off' : ''}"><span class="f31-k">Comprobante</span><span class="f31-v link-t">${tieneEv ? 'Foto lista' : 'Agregar foto'}</span><span class="f31-ir" aria-hidden="true">${icono('foto', 18)}</span>
-          <input type="file" accept="image/*" data-file="ev" aria-label="Agregar foto o captura del gasto" ${dis}></label>
+        <label class="f31 pill-file${tieneEv ? ' on' : ''}${bloqueado ? ' off' : ''}"><span class="f31-k">Adjuntos</span><span class="f31-v link-t">${tieneEv ? `${(c.estado.adj || []).length} ${(c.estado.adj || []).length === 1 ? 'adjunto' : 'adjuntos'}` : 'Agregar foto o captura'}</span><span class="f31-ir" aria-hidden="true">${icono('foto', 18)}</span>
+          <input type="file" accept="image/*" multiple data-file="ev" aria-label="Agregar fotos o capturas del gasto" ${dis}></label>
       </section>
 
       <div id="evBox">${evCardHtml(c, g, bloqueado)}</div>
@@ -712,17 +754,26 @@ const pantalla = {
       monto.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); raiz.querySelector('#nota')?.focus(); } });
     }
     const alElegirFoto = (inp) => inp.addEventListener('change', async () => {
-      const file = inp.files && inp.files[0];
-      if (!file) return;
-      try {
-        e.ev = await evid.comprimir(file);
-        Object.assign(e, { evQuitar: false, evError: '' });
-        c.render();
-      } catch (err) { c.avisar(err.message, 'bad'); }
+      const archivos = [...(inp.files || [])];
+      inp.value = '';
+      if (!archivos.length) return;
+      e.adj = e.adj || [];
+      const libres = evid.MAX - e.adj.length;
+      if (archivos.length > libres) c.avisar(libres > 0 ? `Caben ${libres} más: se agregan las primeras ${libres}.` : `Máximo ${evid.MAX} adjuntos por gasto.`, 'bad');
+      for (const file of archivos.slice(0, Math.max(0, libres))) {
+        try {
+          const ev = await evid.comprimir(file);
+          const th = await evid.miniaturaDe(ev).catch(() => '');
+          e.adj.push({ t: 'nuevo', ev, th, l: e.adj.length ? 'Otro' : '' });
+          e.evError = '';
+          c.render();
+        } catch (err) { c.avisar(err.message, 'bad'); }
+      }
     });
     // Foto o captura: se comprime en el celular y se sube al guardar.
     raiz.querySelectorAll('input[data-file="ev"]').forEach(alElegirFoto);
-    // Foto ya guardada: se trae de la cola, del celular o de Drive, sin redibujar la pantalla.
+    evid.pintarMiniaturas(raiz);
+    // Adjuntos ya guardados (y los que esperan conexión): se traen sin redibujar la pantalla.
     const g = e.id ? st.fila('Gastos', e.id) : null;
     if (g && !e.evRevisada) {
       e.evRevisada = true;
@@ -732,13 +783,17 @@ const pantalla = {
         box.innerHTML = evCardHtml(c, st.fila('Gastos', e.id), L.mesCerrado(c.S, g.mes) || g.estado === L.ESTADO.ANUL);
         aplicarSquircle(box);
         box.querySelectorAll('input[data-file="ev"]').forEach(alElegirFoto);
+        evid.pintarMiniaturas(box);
+        const f = document.querySelector('.pill-file');
+        if (f) { f.classList.toggle('on', conEvidencia(c)); const v = f.querySelector('.f31-v'); if (v) v.textContent = conEvidencia(c) ? `${e.adj.length} ${e.adj.length === 1 ? 'adjunto' : 'adjuntos'}` : 'Agregar foto o captura'; }
       };
-      evid.pendiente(g.id).then((p) => {
-        if (!g.evidencia_id && !p) return;
-        e.evPend = p;
+      evid.enEspera(g.id).then(async (esp) => {
+        const guardados = evid.listar(g).map((x) => ({ t: 'ok', ...x }));
+        const enEsp = await Promise.all(esp.map(async (p) => ({ t: 'esp', clave: p.clave, l: p.l, ev: p.ev, th: await evid.miniaturaDe(p.ev).catch(() => '') })));
+        e.adj = [...guardados, ...enEsp, ...(e.adj || [])];
+        e.adjOrig = guardados.map((x) => x.id);
         pintar();
-        return evid.obtener(g).then((ev) => { if (ev) { e.evPreview = evid.urlDe(ev); pintar(); } });
-      }).catch(() => { e.evError = 'No se pudo traer la foto. Revisa la conexión.'; pintar(); });
+      }).catch(() => { e.evError = 'No se pudieron traer los adjuntos. Revisa la conexión.'; pintar(); });
     }
   },
 
@@ -842,15 +897,29 @@ const pantalla = {
       e.dobles = e.dobles.includes(m) ? e.dobles.filter((x) => x !== m) : [...e.dobles, m].sort((a, b) => a - b);
       c.render();
     },
-    verEv(c) {
+    verEv(c, d) {
       const e = c.estado;
-      const src = e.ev ? evid.urlDe(e.ev) : e.evPreview;
-      if (!src) return;
-      const g = e.id ? st.fila('Gastos', e.id) : null;
-      c.preguntar({ titulo: 'Foto del gasto', html: `<img class="ev-full" src="${src}" alt="Evidencia del gasto">${g?.evidencia_url && !e.ev ? `<a class="btn sec wide" href="${esc(g.evidencia_url)}" target="_blank" rel="noopener">Abrir en Google Drive</a>` : ''}`, botones: [], cancelar: 'Cerrar' });
+      const it = (e.adj || [])[Number(d.i)];
+      if (!it) return;
+      const src = it.t === 'ok' ? '' : evid.urlDe(it.ev || {});
+      c.preguntar({ titulo: etiquetaDe(it), html: `<img class="ev-full" id="evFull" src="${src}" alt="Adjunto del gasto"${src ? '' : ' hidden'}>${src ? '' : '<p class="sm muted center" id="evFullMsg">Cargando…</p>'}`, botones: [], cancelar: 'Cerrar' });
+      if (it.t === 'ok') {
+        evid.traer(it.id).then((ev) => {
+          const img = document.getElementById('evFull');
+          if (img) { img.src = evid.urlDe(ev); img.hidden = false; document.getElementById('evFullMsg')?.remove(); }
+        }).catch((err) => { const m = document.getElementById('evFullMsg'); if (m) m.textContent = mensajeError(err.message); });
+      }
     },
-    quitarEv(c) {
-      Object.assign(c.estado, { ev: null, evQuitar: true, evPreview: '', evPend: false });
+    quitarEv(c, d) {
+      const e = c.estado;
+      e.adj = (e.adj || []).filter((_, i) => i !== Number(d.i));
+      c.render();
+    },
+    etiquetaEv(c, d) {
+      const it = (c.estado.adj || [])[Number(d.i)];
+      if (!it) return;
+      const k = evid.ETIQUETAS.indexOf(etiquetaDe(it));
+      it.l = evid.ETIQUETAS[(k + 1) % evid.ETIQUETAS.length];
       c.render();
     },
     moneda(c, d) {
@@ -957,9 +1026,7 @@ const pantalla = {
       if (g && !g.plan_id && e.modalidad !== 'Unico') {
         const planId = ops.convertirEnPlan(g.id, f);
         const gid = L.idGastoDePlan(planId, 0);
-        if (e.ev) evid.encolar(gid, e.ev, nombreFoto);
-        else if (e.evQuitar) evid.quitar(gid);
-        else evid.mover(g.id, gid);
+        guardarAdjuntos(e, gid, nombreFoto, g.id);
         terminar(e.modalidad === 'Cuotas' ? `Se pasó a ${Math.floor(num(e.nroCuotas))} cuotas` : 'Ahora se repite cada mes');
         return;
       }
@@ -977,8 +1044,7 @@ const pantalla = {
         if (g?.plan_id && cambiosPlan) ops.actualizarPlan(g.plan_id, cambiosPlan, g.mes, { excluir: Math.abs(monto - num(g.monto)) > 0.004 ? g.id : null });
         // La foto se une al gasto (en cuotas o cada mes, a la primera cuota).
         const gid = !e.id && (e.modalidad === 'Cuotas' || e.modalidad === 'Recurrente') ? L.idGastoDePlan(id, 0) : (e.id || id);
-        if (e.ev) evid.encolar(gid, e.ev, nombreFoto);
-        else if (e.evQuitar && e.id) evid.quitar(e.id);
+        guardarAdjuntos(e, gid, nombreFoto, e.id || null);
         const n = Math.floor(num(e.nroCuotas));
         const texto = e.id ? (cambiosPlan?.terminar ? 'Listo: deja de repetirse después de este mes' : e.pagado !== e.pagadoOrig ? (e.pagado === '1' ? 'Marcado como pagado' : 'Marcado como por pagar') : 'Cambios guardados')
           : e.modalidad === 'Cuotas' ? `Se programaron ${n} cuotas` : e.modalidad === 'Recurrente' ? (monto > 0 ? 'Gasto mensual programado' : 'Recordatorio mensual sin monto: complétalo cuando llegue el recibo') : e.pagado === '1' ? 'Gasto guardado como pagado' : 'Guardado como por pagar: te lo recordamos en Inicio';

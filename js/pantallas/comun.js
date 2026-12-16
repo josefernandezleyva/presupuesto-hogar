@@ -7,6 +7,15 @@ import { icono } from '../ui.js';
 import { mensajeError } from '../api.js';
 import { pendientes, foto } from '../store.js';
 import * as ops from '../ops.js';
+import * as evid from '../evidencia.js';
+
+/** 3.6 · Miniatura del primer adjunto de un gasto (con «+N» si hay más). Vacío si no tiene. Tocarla abre el visor. */
+export function miniAdjunto(g) {
+  const l = evid.listar(g);
+  if (!l.length) return '';
+  const m = evid.miniSync(l[0].id);
+  return `<span class="mini-adj${m ? ' con-img' : ''}" role="button" tabindex="0" data-a="ver-adj" data-id="${esc(g.id)}" data-mini="${esc(l[0].id)}"${m ? ` style="background-image:url(${m})"` : ''} aria-label="Ver ${l.length === 1 ? 'el adjunto' : `los ${l.length} adjuntos`}">${icono('foto', 16)}${l.length > 1 ? `<b>+${l.length - 1}</b>` : ''}</span>`;
+}
 
 /* ------------------------------------------------------------------ 3.2 --- */
 

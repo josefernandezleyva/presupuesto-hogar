@@ -8,6 +8,7 @@ import { esc, num, fmt, fechaCorta, nombreMes, sumarMeses } from '../util.js';
 import { encabezado, avatar, icono, vacio } from '../ui.js';
 import { placaCat, placa, sinMonto, montoTxt, marcarPagado, pedirAnular, pedirRestaurar, silenciado } from './comun.js';
 import { llamar, mensajeError } from '../api.js';
+import * as evid from '../evidencia.js';
 
 /** 3.4 · Tarjeta de recordatorios de un gasto por pagar: qué avisos llegan y el interruptor para silenciarlos. */
 function tarjetaRecordatorio(c, g, plan) {
@@ -29,6 +30,26 @@ function tarjetaRecordatorio(c, g, plan) {
 
 /** 3.3 · ¿El gasto mensual sigue después de este mes? (sin fin o con un último mes posterior). */
 const terminaDespues = (plan, g) => !num(plan.duracion_meses) || sumarMeses(plan.mes_inicio, num(plan.duracion_meses) - 1) > g.mes;
+
+/** 3.6 · Franja de adjuntos: todas las miniaturas juntas, cada una se abre dentro de la app (sin enlaces a Drive). */
+function adjuntosHtml(c, g, puedeAgregar) {
+  const lista = evid.listar(g);
+  const mas = puedeAgregar && lista.length < evid.MAX
+    ? `<label class="adj-mas">${icono('foto', 20)}<span>Agregar</span><input type="file" accept="image/*" multiple class="sr" data-file="adj" aria-label="Agregar fotos o capturas al gasto"></label>` : '';
+  if (!lista.length && !mas) return '';
+  const tile = (x, i) => {
+    const quien = x.p ? String(L.persona(c.S, x.p)?.alias || L.persona(c.S, x.p)?.nombre || '').split(' ')[0] : '';
+    const m = evid.miniSync(x.id);
+    return `<a class="adj-t" href="#/adjunto/${encodeURIComponent(g.id)}?n=${i}" aria-label="Ver ${esc((x.l || 'Comprobante').toLowerCase())} ${i + 1} de ${lista.length}">
+      <span class="adj-img${m ? ' con-img' : ''}" data-mini="${esc(x.id)}"${m ? ` style="background-image:url(${m})"` : ''}><span class="adj-ic">${icono('foto', 22)}</span></span>
+      <span class="lb">${esc(x.l || 'Comprobante')}</span>${quien || x.f ? `<span class="po">${esc([quien, x.f ? `${Number(x.f.slice(8, 10))} ${L.MESES_CORTOS[Number(x.f.slice(5, 7)) - 1].toLowerCase()}` : ''].filter(Boolean).join(' · '))}</span>` : ''}</a>`;
+  };
+  return `<section class="card det-adj" id="adjBox">
+    <div class="adj-cab"><span class="row-t">${lista.length === 1 ? 'Comprobante' : 'Comprobantes'}</span><span class="row-s">${lista.length ? `${lista.length} · los ve todo el hogar` : 'Sin adjuntos'}</span></div>
+    <div class="adj-tira">${lista.map(tile).join('')}${mas}</div>
+    <p class="xs muted" id="adjEsp" hidden></p>
+  </section>`;
+}
 
 const corto = (p) => esc(p?.alias || String(p?.nombre || '').split(' ')[0] || '');
 
@@ -88,8 +109,7 @@ export default {
 
         ${g.estado === L.ESTADO.PROG && !cerrado ? tarjetaRecordatorio(c, g, plan) : ''}
 
-        ${g.evidencia_url || g.evidencia_id ? `<a class="card det-foto" href="${esc(g.evidencia_url || '#/gasto/' + g.id)}" ${g.evidencia_url ? 'target="_blank" rel="noopener"' : ''}>${icono('foto', 22)}<span class="grow b">Ver la foto del comprobante</span>${icono('adelante', 18)}</a>`
-          : !anulado && !cerrado ? `<a class="card det-foto" href="#/gasto/${esc(g.id)}">${icono('foto', 22)}<span class="grow b">Agregar foto del comprobante</span>${icono('adelante', 18)}</a>` : ''}
+        ${adjuntosHtml(c, g, !anulado && !cerrado)}
 
         ${cerrado ? `<div class="det-nota">${placa('cerrado', 'var(--muted)', 28)}<span class="sm">${esc(nombreMes(g.mes))} está cerrado: este gasto ya no se puede cambiar. El administrador puede reabrir el mes en Cuentas.</span></div>` : ''}
 
@@ -100,6 +120,30 @@ export default {
           ${!anulado && !cerrado ? `<button class="btn ghost bad-t" data-a="anular" data-id="${esc(g.id)}">Anular gasto</button>` : ''}
         </div>
       </main>`;
+    },
+    montar(raiz, c) {
+      evid.pintarMiniaturas(raiz);
+      const g = st.fila('Gastos', c.param);
+      if (!g) return;
+      const nota = (n, lista) => { const p = raiz.querySelector('#adjEsp'); if (p) { p.hidden = !n; p.textContent = n ? `${n} ${n === 1 ? 'adjunto' : 'adjuntos'} por subir${lista || ''}.` : ''; } };
+      evid.enEspera(g.id).then((e) => nota(e.length, evid.estadoCola.error ? ': ' + mensajeError(evid.estadoCola.error) : ' (se suben al volver la conexión)')).catch(() => {});
+      raiz.querySelectorAll('input[data-file="adj"]').forEach((inp) => inp.addEventListener('change', async () => {
+        const archivos = [...(inp.files || [])];
+        inp.value = '';
+        const libres = evid.MAX - evid.listar(st.fila('Gastos', g.id)).length - (await evid.enEspera(g.id)).length;
+        if (!archivos.length) return;
+        if (archivos.length > libres) c.avisar(libres > 0 ? `Caben ${libres} más: se agregan las primeras ${libres}.` : `Máximo ${evid.MAX} adjuntos por gasto.`, 'bad');
+        const cat = L.categoria(c.S, g.categoria_id);
+        let k = 0;
+        for (const file of archivos.slice(0, Math.max(0, libres))) {
+          try {
+            const ev = await evid.comprimir(file);
+            k++;
+            await evid.encolar(g.id, ev, `${g.fecha} ${cat?.nombre || 'gasto'} ${fmt(num(g.monto), { moneda: g.moneda })}${k > 1 ? ` (${k})` : ''}.jpg`, { etiqueta: evid.listar(st.fila('Gastos', g.id)).length || k > 1 ? 'Otro' : '' });
+          } catch (err) { c.avisar(err.message, 'bad'); }
+        }
+        if (k) { c.avisar(k === 1 ? 'Subiendo el adjunto…' : `Subiendo ${k} adjuntos…`); evid.procesarCola().then(() => c.render()).catch(() => {}); evid.enEspera(g.id).then((e) => nota(e.length, ' (se suben al volver la conexión)')); }
+      }));
     },
     acciones: {
       confirmar(c, d) { marcarPagado(c, d.id); },

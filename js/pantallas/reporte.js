@@ -1,5 +1,6 @@
 // Reporte de gastos registrados: filtros, totales, agrupaciones y exportación a Excel (CSV).
 
+import * as evid from '../evidencia.js';
 import * as L from '../logic.js';
 import { esc, fmt, pct, nombreMes, sumarMeses, fechaCorta, num, difMeses } from '../util.js';
 import { encabezado, barraMes, chips, segmentado, dinero, dinero0, barra, avatar, icono, vacio, alerta } from '../ui.js';
@@ -45,7 +46,7 @@ function csv(c, r) {
     return [g.fecha, g.mes, cat?.nombre || '', cat?.grupo || '', L.tipoGasto(S, g), g.nota || '', L.persona(S, g.pagado_por)?.nombre || '',
       num(g.monto).toFixed(2), g.moneda, num(g.tipo_cambio) || 1, num(g.monto_soles).toFixed(2), g.estado,
       plan && plan.modalidad === 'Cuotas' ? `${g.nro_cuota}/${plan.nro_cuotas}` : '',
-      ...ps.map((p) => (rep.find((x) => x.persona_id === p.id)?.monto_soles || 0).toFixed(2)), g.evidencia_url || (g.evidencia_id ? 'sí' : '')];
+      ...ps.map((p) => (rep.find((x) => x.persona_id === p.id)?.monto_soles || 0).toFixed(2)), (() => { const n = evid.listar(g).length; return n === 1 && g.evidencia_url ? g.evidencia_url : n ? `${n} ${n === 1 ? 'adjunto' : 'adjuntos'}` : ''; })()];
   });
   return '﻿' + [cab, ...filas].map((l) => l.map(q).join(',')).join('\r\n');
 }
@@ -164,7 +165,7 @@ function vistaDe(c, r) {
       const cat = L.categoria(S, g.categoria_id);
       const plan = g.plan_id ? L.idx(S).plan.get(g.plan_id) : null;
       return `<a class="row" href="#/ver/${esc(g.id)}">
-        <span class="row-m"><span class="row-t">${puntoCat(cat)} ${esc(g.nota || cat?.nombre || 'Gasto')}${g.evidencia_id ? ` <span class="clip" aria-label="Tiene foto">${icono('foto', 14)}</span>` : ''}${g.estado === L.ESTADO.PROG ? ' <span class="badge soft">Por pagar</span>' : ''}</span>
+        <span class="row-m"><span class="row-t">${puntoCat(cat)} ${esc(g.nota || cat?.nombre || 'Gasto')}${g.evidencia_id ? ` <span class="clip" aria-label="Tiene adjuntos">${icono('foto', 14)}</span>` : ''}${g.estado === L.ESTADO.PROG ? ' <span class="badge soft">Por pagar</span>' : ''}</span>
         <span class="row-s">${esc(fechaCorta(g.fecha))} · ${esc(cat?.nombre || '')}${plan && plan.modalidad === 'Cuotas' ? ` · cuota ${g.nro_cuota}/${plan.nro_cuotas}` : ''} · pagó ${esc(L.persona(S, g.pagado_por)?.nombre || '')}</span></span>
         <span class="amt">${dinero(num(g.monto), { moneda: g.moneda })}${g.moneda !== 'PEN' ? `<span class="row-s">${dinero(g.monto_soles)}</span>` : ''}</span></a>`;
     }).join('')}</section>`;

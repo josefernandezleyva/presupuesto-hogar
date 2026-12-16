@@ -23,11 +23,12 @@ import novedades from './pantallas/novedades.js';
 import detalle from './pantallas/detalle.js';
 import anulados from './pantallas/anulados.js';
 import calendario from './pantallas/calendario.js';
+import visor from './pantallas/visor.js';
 import { procesarCola } from './evidencia.js';
 import * as avisos from './avisos.js';
 import { montarMascota, rutaMascota } from './mascota.js';
 
-const PANTALLAS = { inicio, gastos, nuevo: registro, gasto: registro, ...cierre, analisis, reporte, ...mas, ...maestros, ...plan, ...inicioSesion, ...novedades, ...detalle, ...anulados, ...calendario };
+const PANTALLAS = { inicio, gastos, nuevo: registro, gasto: registro, ...cierre, analisis, reporte, ...mas, ...maestros, ...plan, ...inicioSesion, ...novedades, ...detalle, ...anulados, ...calendario, ...visor };
 // Pestañas de la barra inferior (2.0): entre ellas la transición es un fundido; el resto entra deslizando.
 const PESTANAS = new Set(['inicio', 'gastos', 'cierre', 'analisis']);
 const SIN_SESION = new Set(['conectar', 'hogar', 'quien']);
