@@ -16,6 +16,22 @@ const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 's
 const RELLENO = new Set(['de', 'del', 'la', 'el', 'los', 'las', 'un', 'una', 'en', 'y', 'e', 'a', 'al', 'por', 'para', 'con', 'mi', 'mis', 'su', 'se', 'que', 'lo']);
 const VERBOS = /^(gaste|gasto|gastamos|pague|pago|pagamos|compre|compro|compramos|registra|registrar|registro|anota|anotar|agrega|agregar|fue|fueron|son|es|ha|hemos|hice|puse|saque)$/;
 
+const clase = (w) => (w in CEN ? 'c' : w in DEC ? 'd' : w === 'mil' ? 'm' : w === 'y' ? 'y' : 'u');
+const SIGUE = { c: 'dum', d: 'ym', y: 'u', u: 'm', m: 'cdu' };
+/** Parte una tira de palabras numéricas en trozos válidos; devuelve el largo (en palabras) de cada trozo. */
+function trozos(ws) {
+  const out = [];
+  let n = 0, prev = null;
+  for (const w of ws) {
+    const k = clase(w);
+    if (prev && !SIGUE[prev].includes(k)) { out.push(n); n = 0; prev = null; }
+    if (k === 'y' && !prev) continue;
+    n++; prev = k;
+  }
+  if (n) out.push(n);
+  return out.length ? out : [ws.length];
+}
+
 /** Convierte una tira de palabras numéricas en español a número: «ciento veinte» → 120, «dos mil quinientos» → 2500. */
 export function palabrasANumero(ws) {
   let total = 0, actual = 0, visto = false;
@@ -50,15 +66,26 @@ function buscarMonto(t) {
     if (!isFinite(valor)) continue;
     cand.push({ valor, ini: m.index, fin, tipo: 'dig' });
   }
+  // 1b) «8 90» (el dictado a veces separa los céntimos con un espacio)
+  const re2 = /(?<![\d.,])(\d{1,4}) (\d{2})(?![\d.,])(?!\s*(?:de\s|%|dias?\b|cuotas?\b|meses|soles?\b|dolares?\b))/g;
+  while ((m = re2.exec(t))) cand.push({ valor: Number(m[1]) + Number(m[2]) / 100, ini: m.index, fin: m.index + m[0].length, tipo: 'dig' });
   // 2) con palabras
   const ws = [...t.matchAll(/[a-z]+/g)].map((x) => ({ w: x[0], i: x.index, f: x.index + x[0].length }));
   for (let i = 0; i < ws.length; i++) {
     if (!esPalabraNum(ws[i].w) || ws[i].w === 'y') continue;
     let j = i;
     while (j + 1 < ws.length && esPalabraNum(ws[j + 1].w) && !(ws[j + 1].w === 'y' && (j + 2 >= ws.length || !esPalabraNum(ws[j + 2].w)))) j++;
-    let valor = palabrasANumero(ws.slice(i, j + 1).map((x) => x.w));
-    let fin = ws[j].f;
+    // «ocho noventa», «doce cincuenta»: un número que no puede seguir al anterior empieza otro trozo = céntimos.
+    const tr = trozos(ws.slice(i, j + 1).map((x) => x.w));
+    const k1 = i + tr[0] - 1;
+    let valor = palabrasANumero(ws.slice(i, k1 + 1).map((x) => x.w));
+    let fin = ws[k1].f;
     if (valor === null) { i = j; continue; }
+    if (tr.length > 1) {
+      const k2 = k1 + tr[1];
+      const cent = palabrasANumero(ws.slice(k1 + 1, k2 + 1).map((x) => x.w));
+      if (cent !== null && cent < 100 && Number.isInteger(valor) && valor < 10000) { valor += cent / 100; fin = ws[k2].f; j = k2; } else j = k1;
+    }
     // «ocho con noventa» / «ocho con 90»
     const resto = t.slice(fin);
     const dm = resto.match(/^\s+con\s+(?:(\d{1,2})(?!\d)|([a-z]+(?:\s+y\s+[a-z]+)?))/);
@@ -89,7 +116,7 @@ function buscarMonto(t) {
   // Prefiere el que va pegado a una moneda; si no, el primero.
   // «3 dólares 50» → 3.50 (los céntimos dichos después de la moneda)
   util.forEach((c) => {
-    const m = /^\s*(soles|sol|dolares|dolar)\s+(?:con\s+)?(\d{1,2})(?!\d)(?!\s*(?:soles|dolares|%|de\b|dias|cuotas))/.exec(t.slice(c.fin));
+    const m = /^\s*(soles|sol|dolares|dolar)\s+(?:con\s+)?(\d{2})(?!\d)(?!\s*(?:soles|dolares|%|de\b|dias|cuotas|personas|veces|horas|noches|unidades|kg|km|litros))/.exec(t.slice(c.fin));
     if (m && Number.isInteger(c.valor)) { c.valor += (m[2].length === 1 ? Number(m[2]) * 10 : Number(m[2])) / 100; c.fin += m[0].length; }
   });
   const conMoneda = util.find((c) => /^\s*(soles|sol|dolares|dolar|usd|pen|s\/|\$|us\$)/.test(t.slice(c.fin, c.fin + 10)) || /(s\/|\$|us\$)\s*$/.test(t.slice(Math.max(0, c.ini - 5), c.ini)));

@@ -9,7 +9,7 @@ const ARCHIVOS = [
   './js/version.js', './js/util.js', './js/ui.js', './js/avisos.js', './js/tema.js', './js/squircle.js', './js/idb.js', './js/evidencia.js', './js/charts.js', './js/ejemplo.js', './js/iconos.js',
   './js/pantallas/comun.js', './js/pantallas/inicio.js', './js/pantallas/gastos.js', './js/pantallas/registro.js',
   './js/pantallas/cierre.js', './js/pantallas/analisis.js', './js/pantallas/mas.js', './js/pantallas/maestros.js',
-  './js/pantallas/plan.js', './js/pantallas/conectar.js', './js/pantallas/reporte.js', './js/pantallas/novedades.js', './js/pantallas/detalle.js', './js/pantallas/anulados.js', './js/pantallas/calendario.js', './js/pantallas/visor.js', './js/dictado.js', './js/pantallas/practicas.js', './js/mascota.js', './js/moti-arte.js',
+  './js/pantallas/plan.js', './js/pantallas/conectar.js', './js/pantallas/reporte.js', './js/pantallas/novedades.js', './js/pantallas/detalle.js', './js/pantallas/anulados.js', './js/pantallas/calendario.js', './js/pantallas/visor.js', './js/dictado.js', './js/voz.js', './js/pantallas/practicas.js', './js/mascota.js', './js/moti-arte.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'
 ];
 

@@ -13,6 +13,7 @@ import { mensajeError } from '../api.js';
 import { puntoCat, pedirAnular } from './comun.js';
 import { premiarMascota } from '../mascota.js';
 import { interpretar } from '../dictado.js';
+import * as voz from '../voz.js';
 
 const np = (v) => { const x = parseMonto(v); return isNaN(x) ? 0 : Math.min(100, Math.max(0, x)); };
 
@@ -33,7 +34,9 @@ function iniciarNuevo(c) {
     // 2.1: un gasto nuevo siempre empieza con la fecha de hoy (aunque se esté mirando otro mes); se cambia en «Fecha».
     fecha: /^\d{4}-\d{2}-\d{2}$/.test(c.query.fecha || '') ? c.query.fecha : hoy(), nota: '', tipo: '',
     rep: 'hogar', modalidad: 'Unico', nroCuotas: 3, mesInicio: '', montoCuota: '', sinFin: '1', durN: '12', dobles: [],
-    diaModo: 'fecha', diaN: '', panel: null
+    diaModo: 'fecha', diaN: '', panel: null,
+    // 3.8: un gasto nuevo empieza por la voz, salvo que venga con datos (copiar uno o una categoría elegida).
+    paso: c.query.copia || c.query.cat || c.query.fecha ? 'form' : 'voz', dictado: '', vozTexto: '', vozError: '', escuchando: false, oido: '', dudaCats: null, detAbierto: false
   });
   e.mesInicio = mesDe(e.fecha);
   e.pagado = e.fecha > hoy() ? '0' : '1';
@@ -624,21 +627,37 @@ function hojaCategorias(c) {
 }
 
 
-/* ------------------------------------------------------------- Dictado --- */
-// 3.7 · «Dilo o escríbelo»: el texto viene del dictado del teclado del celular; la app lo interpreta aquí mismo
-// (sin servicios externos) y rellena el formulario. Nunca guarda sola: la persona revisa y toca Guardar.
+/* ------------------------------------------------------- Voz primero --- */
+// 3.8 · Registro en tres pasos para un gasto nuevo:
+//   «voz»     micrófono grande (reconocimiento del celular; si no se puede, el dictado del teclado), escribir o repetir uno reciente;
+//   «resumen» lo entendido como tarjeta: monto y descripción editables y etiquetas que se tocan para cambiar cada dato;
+//   «form»    el formulario a mano, con fecha, quién pagó, reparto y pago plegados en una línea.
+// Nunca guarda sola: la persona revisa y toca Guardar. La interpretación ocurre en el celular (dictado.js).
 
-function dictadoHtml(c) {
+const EJEMPLOS = ['«8.90 taxi»', '«45 soles Wong ayer»', '«pagó Mayra 120 farmacia»'];
+
+function vozHtml(c) {
   const e = c.estado;
-  return `<section class="dic" aria-labelledby="dic-l">
-    <label class="lbl" id="dic-l" for="dictado">Dilo o escríbelo</label>
-    <div class="dic-fila">
-      <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="Ej.: 8.90 taxi ayer" value="${esc(e.dictado || '')}">
-      <button type="button" class="btn pri mini dic-b" data-a="dictado-leer">Rellenar</button>
-    </div>
-    <p class="xs muted dic-ayuda">Toca el micrófono del teclado y habla: monto, en qué, y si quieres fecha, moneda o quién pagó.</p>
-    <p class="sm dic-res" id="dicRes" role="status" aria-live="polite">${e.dictadoRes ? esc(e.dictadoRes) : ''}</p>
-  </section>`;
+  const teclado = !voz.soporta() || !!c.meta.vozTeclado;
+  const oye = !!e.escuchando;
+  return `<section class="voz38${oye ? ' oye' : ''}" aria-labelledby="voz-t">
+    <button type="button" class="mic38" data-a="vozIniciar" aria-label="${oye ? 'Dejar de escuchar' : teclado ? 'Dictar con el teclado' : 'Dictar el gasto'}">${icono('micro', 44)}</button>
+    ${oye ? `<p class="sm muted" id="voz-t">Escuchando…</p>
+      <p class="voz-vivo" id="vozVivo" aria-live="polite">${esc(e.vozTexto || '')}</p>
+      <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>`
+    : `<h2 class="voz-h" id="voz-t">${teclado ? 'Dicta o escribe tu gasto' : 'Toca y di tu gasto'}</h2>
+      <p class="sm muted">Monto y en qué. Si quieres: fecha, dólares o quién pagó.</p>
+      <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
+      ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
+      <div class="voz-esc">
+        <label class="sr" for="dictado">Escribe o dicta el gasto</label>
+        <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
+        <button type="button" class="btn-ic voz-ir" data-a="dictado-leer" aria-label="Interpretar">${icono('adelante', 20)}</button>
+      </div>
+      ${teclado && voz.soporta() ? '<button type="button" class="link sm" data-a="vozReintentar">Probar otra vez con el micrófono de la app</button>' : ''}`}
+  </section>
+  ${oye ? '' : recientesHtml(c)}
+  ${oye ? '' : '<button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>'}`;
 }
 
 function opcionesDictado(c) {
@@ -657,39 +676,98 @@ function opcionesDictado(c) {
   };
 }
 
+/** Aplica lo interpretado al borrador. Devuelve false si no se entendió nada útil. */
 function aplicarDictado(c, r) {
   const e = c.estado;
-  const partes = [];
-  if (r.monto !== null && r.monto > 0) { e.monto = Number.isInteger(r.monto) ? String(r.monto) : r.monto.toFixed(2); }
+  const algo = (r.monto !== null && r.monto > 0) || r.candidatos.length || r.nota;
+  if (!algo) return false;
+  if (r.monto !== null && r.monto > 0) e.monto = Number.isInteger(r.monto) ? String(r.monto) : r.monto.toFixed(2);
   if (r.moneda) { e.moneda = r.moneda; e.tcManual = false; }
   if (r.fecha) { e.fecha = r.fecha; e.mesInicio = mesDe(r.fecha); if (!e.pagadoManual) e.pagado = r.fecha > hoy() ? '0' : '1'; if (e.rep === 'hogar') cargarPcts(c, L.participacion(c.S, mesDe(r.fecha))); }
   if (e.moneda === 'USD' && !e.tcManual) e.tc = String(L.tipoCambio(c.S, mesDe(e.fecha)) || '');
   if (r.pagado_por) e.pagado_por = r.pagado_por;
   e.dupOk = false;
-  if (r.nota) { e.nota = r.nota; e.notaPropuesta = false; }
+  e.recienteId = '';
   const cat = r.seguro ? L.categoria(c.S, r.candidatos[0].id) : null;
-  if (cat) { e.categoria_id = cat.id; if (!e.tipoManual) e.tipo = ''; if (!e.nota) e.nota = cat.nombre; }
-  ['monto', 'nota', 'categoria', 'tc'].forEach((k) => { if (e.falta?.campo === k) e.falta = null; });
-  if (e.monto && parseMonto(e.monto) > 0) partes.push(fmt(parseMonto(e.monto), { moneda: e.moneda }));
-  if (cat) partes.push(cat.nombre);
-  if (r.fecha) partes.push(r.fecha === hoy() ? 'hoy' : fechaCorta(r.fecha));
-  if (r.pagado_por) partes.push('pagó ' + (L.persona(c.S, r.pagado_por)?.alias || L.persona(c.S, r.pagado_por)?.nombre?.split(' ')[0] || ''));
-  e.dictadoRes = partes.length ? 'Entendí: ' + partes.join(' · ') : 'No pude sacar un monto ni una categoría. Prueba con «8.90 taxi».';
-  return cat;
+  if (cat) { e.categoria_id = cat.id; e.dudaCats = null; } else { e.categoria_id = ''; e.dudaCats = r.candidatos.map((x) => x.id); }
+  if (!e.tipoManual) e.tipo = '';
+  e.nota = r.nota || cat?.nombre || '';
+  e.notaPropuesta = false;
+  e.oido = r.texto;
+  e.falta = null;
+  return true;
 }
 
-function preguntarCategoriaDictado(c, r) {
-  const { S } = c;
-  let lista = r.candidatos.map((x) => L.categoria(S, x.id)).filter(Boolean);
-  const hay = lista.length > 0;
-  if (!hay) lista = frecuentes(S);
-  const botones = lista.map((x) => `<button type="button" class="cat-op" data-a="dictadoCat" data-v="${esc(x.id)}"><span class="row-m"><span class="row-t">${esc(x.nombre)}</span></span></button>`).join('');
-  c.preguntar({
-    titulo: hay ? '¿En qué categoría?' : 'No reconocí la categoría',
-    texto: hay ? `Escuché «${r.nota || r.texto}» y podría ser cualquiera de estas:` : `Escuché «${r.nota || r.texto}». Elige una:`,
-    html: `<div class="cat-l">${botones}<button type="button" class="cat-op" data-a="dictadoOtra"><span class="row-m"><span class="row-t">Otra categoría…</span></span></button></div>`,
-    botones: [], cancelar: 'Ahora no'
-  });
+function interpretarDictado(c, texto) {
+  const e = c.estado;
+  const t = String(texto || '').trim();
+  if (!t) { e.vozError = 'Dicta o escribe primero, por ejemplo «8.90 taxi».'; c.render(); return; }
+  const r = interpretar(t, opcionesDictado(c));
+  if (!aplicarDictado(c, r)) { e.vozError = `No entendí «${t}». Prueba con monto y en qué, por ejemplo «8.90 taxi».`; c.render(); return; }
+  e.vozError = '';
+  e.paso = 'resumen';
+  c.render();
+  c.anunciar?.(`Entendí ${parseMonto(e.monto) > 0 ? fmt(parseMonto(e.monto), { moneda: e.moneda }) : 'el gasto'}. Revisa y toca Guardar.`);
+}
+
+/** Etiqueta tocable del resumen. */
+function tag(attrs, html, extra = '') {
+  return `<button type="button" class="tag38${extra ? ' ' + extra : ''}" ${attrs}>${html}</button>`;
+}
+
+function textoPlegado(c, g, plan) {
+  const e = c.estado;
+  const ps = L.personas(c.S);
+  const pag = L.persona(c.S, e.pagado_por);
+  return [
+    e.fecha === hoy() ? 'Hoy' : fechaCorta(e.fecha),
+    ps.length > 1 ? (pag?.alias || pag?.nombre?.split(' ')[0] || '') : '',
+    ps.length > 1 ? etiquetaReparto(c) : '',
+    e.modalidad !== 'Unico' ? modoTexto(c, g, plan) : '',
+    e.pagado === '1' ? 'Pagado' : 'Por pagar'
+  ].filter(Boolean).join(' · ');
+}
+
+/** Los detalles se abren solos cuando algo no es lo habitual. */
+function detallesAbiertos(c, { cerrado, bloqueado, plan }) {
+  const e = c.estado;
+  return !!(e.detAbierto || bloqueado || cerrado || plan || e.modalidad !== 'Unico' || e.pagado !== '1' || e.fecha > hoy() || e.dobles.length);
+}
+
+function resumenHtml(c) {
+  const { S, estado: e } = c;
+  const ps = L.personas(S);
+  const cat = L.categoria(S, e.categoria_id);
+  const pag = L.persona(S, e.pagado_por);
+  const duda = !cat && (e.dudaCats?.length ? e.dudaCats.map((id) => L.categoria(S, id)).filter(Boolean) : frecuentes(S));
+  return `<section class="res38${e.falta ? ' con-error' : ''}" aria-label="Lo que entendí">
+    <div class="res-m${e.falta?.campo === 'monto' ? ' error' : ''}" data-err="monto">
+      <button type="button" class="res-mon" data-a="moneda" aria-label="Moneda: ${e.moneda === 'USD' ? 'dólares' : 'soles'}. Toca para cambiar">${SIMBOLO[e.moneda]}</button>
+      <label class="sr" for="monto">Monto</label>
+      <input id="monto" class="monto-i res-i" data-f="monto" data-keep inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="0.00" value="${esc(e.monto)}"${invalido(e, 'monto')}>
+    </div>
+    ${errorDe(e, 'monto')}
+    <label class="sr" for="nota">Descripción</label>
+    <input id="nota" class="res-nota" data-f="nota" data-keep maxlength="${ops.MAX_DESCRIPCION}" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="¿En qué gastaste?" value="${esc(e.nota)}"${invalido(e, 'nota')}>
+    ${errorDe(e, 'nota')}
+    <div class="res-tags" data-err="categoria" tabindex="-1">
+      ${cat ? tag('data-a="listaCat" aria-label="Categoría: ' + esc(cat.nombre) + '. Toca para cambiar"', `${puntoCat(cat)} ${esc(cat.nombre)}`, 'ok') : tag('data-a="listaCat"', '¿Categoría?', 'duda')}
+      <label class="tag38 ok tag-f">${esc(e.fecha === hoy() ? 'Hoy' : fechaCorta(e.fecha))}<input type="date" data-f="fecha" data-r value="${esc(e.fecha)}" aria-label="Fecha: ${esc(fechaCorta(e.fecha))}. Toca para cambiarla"></label>
+      ${ps.length > 1 ? tag(`data-a="${ps.length === 2 ? 'pagador' : 'panel'}" data-k="pago" aria-label="Pagó ${esc(pag?.nombre || '')}. Toca para cambiar"`, `${avatar(pag, 18)} Pagó ${esc(pag?.alias || pag?.nombre?.split(' ')[0] || '')}`) : ''}
+      ${ps.length > 1 ? tag('data-a="panel" data-k="reparto" aria-haspopup="dialog" aria-label="Reparto: ' + esc(etiquetaReparto(c)) + '. Toca para cambiar"', `<span id="pillRep">${esc(etiquetaReparto(c))}</span>`) : ''}
+      ${tag(`data-a="alternarPagado" aria-pressed="${e.pagado === '1'}" aria-label="${e.pagado === '1' ? 'Pagado' : 'Por pagar'}. Toca para cambiar"`, e.pagado === '1' ? 'Pagado' : 'Por pagar', e.pagado === '1' ? '' : 'duda')}
+      ${e.modalidad !== 'Unico' ? tag('data-a="panel" data-k="modo" aria-haspopup="dialog"', esc(modoTexto(c, null, null)), 'ok') : ''}
+    </div>
+    ${duda && duda.length ? `<div class="res-duda" role="group" aria-label="Elige la categoría"><span class="sm">${e.dudaCats?.length ? '¿En qué categoría?' : 'Elige la categoría:'}</span>
+      <div class="res-op">${duda.map((x) => `<button type="button" class="chip" data-a="dictadoCat" data-v="${esc(x.id)}">${puntoCat(x)} ${esc(x.nombre)}</button>`).join('')}<button type="button" class="chip" data-a="listaCat">Otra…</button></div></div>` : ''}
+    ${errorDe(e, 'categoria')}
+    <div id="uso">${usoHtml(c)}</div>
+    ${e.oido ? `<p class="xs muted res-oido">Escuché: «${esc(e.oido)}»</p>` : ''}
+  </section>
+  <div id="tcbox">${tcHtml(c)}</div>
+  ${errorDe(e, 'tc')}
+  <button type="button" class="mas38" data-a="masOpciones"><span class="b">Más opciones</span><span class="muted sm">Cuotas, cada mes, reparto</span>${icono('adelante', 16)}</button>
+  <div id="evBox">${evCardHtml(c, null, false)}</div>`;
 }
 
 /* --------------------------------------------------------------- Vista --- */
@@ -718,24 +796,24 @@ const pantalla = {
     const pagador = L.persona(S, e.pagado_por);
     const catSel = L.categoria(S, e.categoria_id);
     const dis = bloqueado ? 'disabled' : '';
-    const tieneEv = conEvidencia(c);
     const nombreCorto = pagador?.alias || pagador?.nombre?.split(' ')[0] || '';
     const flecha = bloqueado ? '' : `<span class="f31-ir" aria-hidden="true">${icono('adelante', 16)}</span>`;
     // 3.1 · Filas de detalle como en el prototipo: etiqueta a la izquierda, valor a la derecha.
+    const paso = edit || bloqueado ? 'form' : (e.paso || 'form');
+    const abiertos = detallesAbiertos(c, { cerrado, bloqueado, plan });
     const fila = (k, attrs, v, extra = '') => `<button type="button" class="f31${extra ? ' ' + extra : ''}" ${attrs} ${dis}><span class="f31-k">${k}</span><span class="f31-v">${v}</span>${flecha}</button>`;
 
     return `<header class="top reg-top">
       <button type="button" class="link reg-cancel" data-a="atras">${bloqueado ? 'Volver' : 'Cancelar'}</button>
       <h1 class="top-t">${edit ? 'Editar gasto' : 'Nuevo gasto'}</h1>
-      <span class="reg-top-d"></span>
+      <span class="reg-top-d">${!edit && !bloqueado && paso !== 'voz' ? `<button type="button" class="btn-ic reg-mic" data-a="aVoz" aria-label="Dictar de nuevo">${icono('micro', 22)}</button>` : ''}</span>
     </header>
-    <main class="pad form has-footer reg31">
+    <main class="pad form${paso === 'voz' ? '' : ' has-footer'} reg31 paso-${paso}">
       ${cerrado && !bloqueado ? alerta('warn', `${nombreMes(mes)} está cerrado`, edit ? 'No se puede cambiar. El administrador puede reabrirlo en Cuentas.' : 'Cambia la fecha a un mes abierto o pide al administrador que lo reabra.') : ''}
       ${bloqueado ? alerta('warn', anulado ? 'Este gasto está anulado' : `${nombreMes(g.mes)} está cerrado`, anulado ? 'No cuenta en los totales.' : 'Solo se puede ver.') : ''}
       ${plan ? `<p class="muted sm center">${plan.modalidad === 'Cuotas' ? `<a class="link" href="#/plan/${esc(plan.id)}">Cuota ${esc(g.nro_cuota)} de ${esc(plan.nro_cuotas)}</a>` : 'Gasto mensual'} · ${esc(plan.descripcion)} · ${g.estado === L.ESTADO.CONF ? 'Pagado' : g.estado === L.ESTADO.PROG ? 'Por pagar' : esc(g.estado)}</p>` : ''}
 
-      ${!edit && !bloqueado ? dictadoHtml(c) : ''}
-      ${recientesHtml(c)}
+      ${paso === 'voz' ? vozHtml(c) : paso === 'resumen' ? resumenHtml(c) : `
       <section class="monto31${e.falta?.campo === 'monto' ? ' error' : ''}" data-err="monto">
         <div class="cur-seg" role="group" aria-label="Moneda">
           <button type="button" class="${e.moneda === 'PEN' ? 'on' : ''}" data-a="moneda" data-v="PEN" aria-pressed="${e.moneda === 'PEN'}" ${dis}>S/</button>
@@ -769,6 +847,7 @@ const pantalla = {
         <div id="uso">${usoHtml(c)}</div>
       </div>
 
+      ${!abiertos ? `<button type="button" class="plegado38" data-a="abrirDet" aria-expanded="false"><span class="f31-k">Detalles</span><span class="plg-v">${esc(textoPlegado(c, g, plan))}</span>${icono('adelante', 16)}</button>` : `
       <section class="card det31" aria-label="Detalle del gasto">
         <label class="f31 pill-date${bloqueado ? ' off' : ''}"><span class="f31-k">Fecha</span><span class="f31-v">${esc(fechaCorta(e.fecha))}</span>${flecha}
           <input type="date" data-f="fecha" data-r value="${esc(e.fecha)}" aria-label="Fecha del gasto: ${esc(fechaCorta(e.fecha))}. Toca para cambiarla" ${dis}></label>
@@ -790,9 +869,7 @@ const pantalla = {
           <span class="f31-k" id="pago-t">¿Ya se pagó?</span>${segmentado('pagado', [{ v: '1', l: 'Pagado' }, { v: '0', l: 'Por pagar' }], e.pagado, '¿Ya se pagó?')}
         </div>
         <p class="xs muted f31-nota" id="pagoInfo">${pagoInfo(c, plan)}</p>` : ''}
-        <label class="f31 pill-file${tieneEv ? ' on' : ''}${bloqueado ? ' off' : ''}"><span class="f31-k">Adjuntos</span><span class="f31-v link-t">${tieneEv ? `${(c.estado.adj || []).length} ${(c.estado.adj || []).length === 1 ? 'adjunto' : 'adjuntos'}` : 'Agregar foto o captura'}</span><span class="f31-ir" aria-hidden="true">${icono('foto', 18)}</span>
-          <input type="file" accept="image/*" multiple data-file="ev" aria-label="Agregar fotos o capturas del gasto" ${dis}></label>
-      </section>
+      </section>`}
 
       <div id="evBox">${evCardHtml(c, g, bloqueado)}</div>
 
@@ -800,14 +877,17 @@ const pantalla = {
         <a class="link" href="#/nuevo?copia=${esc(e.id)}">Registrar otro igual</a>
         <button type="button" class="link bad-t" data-a="anular">Anular gasto</button>
       </div>` : ''}
+      `}
     </main>
-    ${!bloqueado && !cerrado ? `<div class="footer"><button type="button" id="btnGuardar" class="btn pri" data-a="guardar">${textoGuardar(c)}</button></div>` : ''}`;
+    ${!bloqueado && !cerrado && paso !== 'voz' ? `<div class="footer foot38">
+      <label class="btn-cam" aria-label="Agregar foto o captura">${icono('foto', 24)}${conEvidencia(c) ? `<span class="cam-n">${(e.adj || []).length}</span>` : ''}<input type="file" accept="image/*" multiple data-file="ev"></label>
+      <button type="button" id="btnGuardar" class="btn pri" data-a="guardar">${textoGuardar(c)}</button></div>` : ''}`;
   },
 
   montar(raiz, c) {
     const e = c.estado;
     // 3.1: en un gasto nuevo el cursor empieza en el monto, que ahora va primero.
-    if (!e.id && !e.montado) {
+    if (!e.id && !e.montado && e.paso === 'form') {
       e.montado = true;
       const d = raiz.querySelector(e.monto ? '#nota' : '#monto');
       // Solo si la persona todavía no tocó otro campo (si ya está escribiendo el monto, no se le quita).
@@ -916,29 +996,79 @@ const pantalla = {
 
   acciones: {
     'dictado-leer'(c) {
+      const el = document.getElementById('dictado');
+      if (el) c.estado.dictado = el.value;
+      interpretarDictado(c, c.estado.dictado);
+    },
+    vozIniciar(c) {
       const e = c.estado;
-      const texto = String(e.dictado || '').trim();
-      if (!texto) { e.dictadoRes = 'Escribe o dicta primero, por ejemplo «8.90 taxi».'; c.render(); return; }
-      const r = interpretar(texto, opcionesDictado(c));
-      aplicarDictado(c, r);
+      if (e.escuchando) { voz.parar(); return; }
+      // Sin reconocimiento en la app: el campo con el teclado (el foco debe darse dentro del toque para que iOS lo abra).
+      if (!voz.soporta() || c.meta.vozTeclado) {
+        const el = document.getElementById('dictado');
+        if (el) { el.focus(); el.select?.(); }
+        return;
+      }
+      e.vozTexto = ''; e.vozError = '';
+      const enRegistro = () => /^#\/nuevo/.test(location.hash) && c.estado === e;
+      const ok = voz.escuchar({
+        parcial(t) { e.vozTexto = t; const el = document.getElementById('vozVivo'); if (el) el.textContent = t; },
+        fin(t) {
+          e.escuchando = false;
+          if (!enRegistro()) return;
+          if (t) { e.dictado = t; interpretarDictado(c, t); } else { e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.'; c.render(); }
+        },
+        error(cod) {
+          e.escuchando = false;
+          if (!enRegistro()) return;
+          if (voz.BLOQUEO.has(cod) || cod === 'no-inicia' || cod === 'sin-soporte') {
+            st.setMeta({ vozTeclado: true });
+            c.meta.vozTeclado = true;
+            e.vozError = 'El celular no dejó usar el micrófono dentro de la app. Toca el campo de abajo y usa el micrófono del teclado.';
+          } else if (cod === 'no-speech') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
+          else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Usa el micrófono del teclado en el campo de abajo.';
+          else e.vozError = 'No se pudo escuchar. Usa el micrófono del teclado en el campo de abajo.';
+          c.render();
+        }
+      });
+      if (ok) { e.escuchando = true; c.render(); }
+    },
+    vozParar() { voz.parar(); },
+    vozReintentar(c) {
+      st.setMeta({ vozTeclado: false });
+      c.meta.vozTeclado = false;
+      c.estado.vozError = '';
       c.render();
-      const sinCat = !r.seguro && r.monto !== null;
-      if (sinCat) preguntarCategoriaDictado(c, r);
-      else if (r.monto !== null) c.avisar('Listo: revisa y toca Guardar');
+    },
+    aMano(c) {
+      voz.parar();
+      Object.assign(c.estado, { paso: 'form', escuchando: false, montado: false });
+      c.render();
+    },
+    aVoz(c) {
+      Object.assign(c.estado, { paso: 'voz', dictado: '', vozError: '', vozTexto: '' });
+      c.render();
+    },
+    masOpciones(c) {
+      Object.assign(c.estado, { paso: 'form', detAbierto: true, montado: true });
+      c.render();
+    },
+    abrirDet(c) { c.estado.detAbierto = true; c.render(); },
+    alternarPagado(c) {
+      const e = c.estado;
+      e.pagado = e.pagado === '1' ? '0' : '1';
+      e.pagadoManual = true;
+      c.render();
     },
     dictadoCat(c, d) {
       const e = c.estado;
       const cat = L.categoria(c.S, d.v);
       e.categoria_id = d.v;
+      e.dudaCats = null;
       if (cat && !e.nota) e.nota = cat.nombre;
       if (['categoria', 'nota'].includes(e.falta?.campo)) e.falta = null;
       if (!e.tipoManual) e.tipo = '';
-      if (cat) e.dictadoRes = /^Entendí:/.test(e.dictadoRes || '') ? e.dictadoRes + ' · ' + cat.nombre : 'Entendí: ' + cat.nombre;
-      c.preguntar(null);
-      if (e.monto && parseMonto(e.monto) > 0) c.avisar('Listo: revisa y toca Guardar');
-    },
-    dictadoOtra(c) {
-      c.preguntar({ titulo: 'Categoría', html: hojaCategorias(c), botones: [], cancelar: 'Cerrar' });
+      c.render();
     },
     'usar-sugerido'(c) {
       const g = c.S.Gastos.find((x) => x.id === c.estado.id);
@@ -961,6 +1091,7 @@ const pantalla = {
       if (!e.tipoManual) e.tipo = '';
       if (e.moneda === 'USD' && !e.tcManual) e.tc = String(L.tipoCambio(c.S, mesDe(e.fecha)) || '');
       if (['monto', 'nota', 'categoria'].includes(e.falta?.campo)) e.falta = null;
+      if (!e.id) { e.paso = 'resumen'; e.oido = ''; e.dudaCats = null; }
       c.render();
       c.avisar('Listo: revisa el monto y toca Guardar');
     },
@@ -978,6 +1109,8 @@ const pantalla = {
     elegirCat(c, d) {
       const e = c.estado;
       e.categoria_id = d.v;
+      e.dudaCats = null;
+      if (!e.nota) e.nota = L.categoria(c.S, d.v)?.nombre || '';
       if (e.falta?.campo === 'categoria') e.falta = null;
       if (!e.tipoManual) e.tipo = '';
       c.preguntar(null);
