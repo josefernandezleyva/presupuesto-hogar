@@ -5,7 +5,7 @@
 import * as L from '../logic.js';
 import * as ops from '../ops.js';
 import * as st from '../store.js';
-import { esc, hoy, mesActual, mesDe, parseMonto, r2, num, fmt, fmt0, pct, nombreMes, sumarMeses, fechaCorta, diasEnMes, difMeses, SIMBOLO } from '../util.js';
+import { esc, hoy, mesActual, mesDe, parseMonto, r2, num, fmt, fmt0, pct, nombreMes, sumarMeses, fechaCorta, diasEnMes, difMeses, SIMBOLO, APP_VERSION } from '../util.js';
 import { encabezado, segmentado, alerta, avatar, icono } from '../ui.js';
 import * as evid from '../evidencia.js';
 import { aplicarSquircle } from '../squircle.js';
@@ -634,8 +634,11 @@ function hojaCategorias(c) {
 //   «form»    el formulario a mano, con fecha, quién pagó, reparto y pago plegados en una línea.
 // Nunca guarda sola: la persona revisa y toca Guardar. La interpretación ocurre en el celular (dictado.js).
 
-/** ¿El botón usa el dictado del teclado? En iPhone con la app instalada, sí de entrada (iOS no devuelve texto ahí). */
-const usaTeclado = (c) => !voz.soporta() || c.meta.vozTeclado === true || (voz.appInstaladaIOS() && c.meta.vozTeclado !== false);
+/**
+ * 3.8.4 · El botón usa el reconocimiento de voz del iPhone (funciona en la app instalada; al volver de segundo plano
+ * se recupera recargando). Solo pasa al dictado del teclado si no hay reconocimiento o si se negó el permiso.
+ */
+const usaTeclado = (c) => !voz.soporta() || c.meta.vozSinPermiso === true;
 
 const EJEMPLOS = ['«8.90 taxi»', '«45 soles Wong ayer»', '«pagó Mayra 120 farmacia»'];
 
@@ -656,13 +659,13 @@ function vozHtml(c) {
       <p class="sm muted">${teclado ? 'Se abre el teclado: toca su micrófono, di monto y en qué (y si quieres fecha, dólares o quién pagó) y luego la flecha.' : 'Monto y en qué. Si quieres: fecha, dólares o quién pagó.'}</p>
       ${teclado ? '<p class="xs muted voz-ayuda">¿No ves el micrófono en el teclado? Actívalo en Ajustes › General › Teclado › Dictado. El iPhone no pide permiso: el dictado es del teclado.</p>' : ''}
       <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
-      ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
+      ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>${e.vozLog?.length ? `<details class="voz-diag"><summary class="xs muted">Detalles para soporte</summary><pre class="xs">${esc(['v' + APP_VERSION + ' · segundo plano: ' + voz.vecesEnFondo(), ...e.vozLog].join('\n'))}</pre></details>` : ''}` : !teclado && voz.vieneDeRecarga() ? '<p class="sm voz-info" role="status">Reinicié el micrófono. Tócalo otra vez para dictar.</p>' : ''}
       <div class="voz-esc">
         <label class="sr" for="dictado">Escribe o dicta el gasto</label>
         <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
         <button type="button" class="btn-ic voz-ir" data-a="dictado-leer" aria-label="Interpretar">${icono('adelante', 20)}</button>
       </div>
-      ${teclado && voz.soporta() ? '<button type="button" class="link xs voz-re" data-a="vozReintentar">Probar el reconocimiento de voz de la app</button>' : ''}`}
+      ${teclado && voz.soporta() && c.meta.vozSinPermiso ? '<button type="button" class="link xs voz-re" data-a="vozReintentar">Ya di el permiso: probar otra vez el micrófono de la app</button>' : ''}`}
   </section>
   ${oye ? '' : recientesHtml(c)}
   ${oye ? '' : '<button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>'}`;
@@ -1021,38 +1024,52 @@ const pantalla = {
       }
       e.vozTexto = ''; e.vozError = '';
       const enRegistro = () => /^#\/nuevo/.test(location.hash) && c.estado === e;
+      const recarga = voz.vieneDeRecarga();
+      e.vozLog = [];
       const ok = voz.escuchar({
+        // Diagnóstico de la última escucha (se muestra plegado si algo falla, para enviarlo en una captura).
+        evento(n, d, ms) { e.vozLog.push(`${String(ms).padStart(5)} ms  ${n}${d ? ' · ' + String(d).slice(0, 40) : ''}`); },
         parcial(t) { e.vozTexto = t; const el = document.getElementById('vozVivo'); if (el) el.textContent = t; },
         fin(t) {
           e.escuchando = false;
           if (!enRegistro()) return;
-          if (t) { e.dictado = t; interpretarDictado(c, t); } else { e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.'; c.render(); }
+          if (t) { voz.olvidarRecarga(); e.dictado = t; interpretarDictado(c, t); } else { e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.'; c.render(); }
         },
         error(cod) {
           e.escuchando = false;
           if (!enRegistro()) return;
-          if (voz.BLOQUEO.has(cod)) {
-            st.setMeta({ vozTeclado: true });
-            c.meta.vozTeclado = true;
-            e.vozError = cod === 'sin-resultado'
-              ? 'El reconocimiento de voz de la app no devolvió texto. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.'
-              : 'El celular no dejó usar el micrófono dentro de la app. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.';
-          } else if (cod === 'no-speech') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
-          else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Usa el micrófono del teclado en el campo de abajo.';
-          else e.vozError = 'No se pudo escuchar. Usa el micrófono del teclado en el campo de abajo.';
+          if (cod === 'colgado-tras-fondo') {
+            // iOS dejó el reconocimiento «interrumpido» al volver de segundo plano: se recarga la app (una vez cada 90 s).
+            if (voz.recargarPorVoz('#/nuevo')) return;
+            voz.olvidarRecarga();
+            e.vozError = 'El iPhone no reactivó el reconocimiento de voz ni después de reiniciar la app. Ciérrala desde el selector de apps (desliza hacia arriba) y ábrela de nuevo, o dicta con el teclado tocando el campo de abajo.';
+          } else if (voz.PERMISO.has(cod)) {
+            st.setMeta({ vozSinPermiso: true });
+            c.meta.vozSinPermiso = true;
+            e.vozError = 'No hay permiso para el micrófono o el reconocimiento de voz. Actívalo en Ajustes del iPhone › Privacidad y seguridad › Micrófono y Reconocimiento de voz. Mientras tanto, el micrófono abre el dictado del teclado.';
+          } else if (cod === 'no-speech' || cod === 'sin-resultado') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
+          else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Dicta con el teclado tocando el campo de abajo.';
+          else e.vozError = 'No se pudo escuchar. Toca el micrófono otra vez o dicta con el teclado tocando el campo de abajo.';
           c.render();
         }
-      });
+      }, { trasFondo: voz.vecesEnFondo() > 0 || !!recarga });
       if (ok) {
         e.escuchando = true;
         addEventListener('hashchange', () => { voz.cancelar(); e.escuchando = false; }, { once: true });
+        // Si la app pasa a segundo plano mientras escucha, voz.js corta en el acto; al volver se limpia la pantalla.
+        const alVolver = () => {
+          if (document.hidden) { e.escuchando = false; return; }
+          document.removeEventListener('visibilitychange', alVolver);
+          if (enRegistro()) c.render();
+        };
+        document.addEventListener('visibilitychange', alVolver);
         c.render();
       }
     },
     vozParar() { voz.parar(); },
     vozReintentar(c) {
-      st.setMeta({ vozTeclado: false });
-      c.meta.vozTeclado = false;
+      st.setMeta({ vozSinPermiso: false });
+      c.meta.vozSinPermiso = false;
       c.estado.vozError = '';
       c.render();
     },

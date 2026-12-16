@@ -1,5 +1,6 @@
 // Arranque, navegación y despacho de acciones.
 
+import { vieneDeRecarga } from './voz.js';
 import * as st from './store.js';
 import * as L from './logic.js';
 import * as ops from './ops.js';
@@ -422,6 +423,7 @@ st.cargarCopia().catch(() => 'local').then(async (r) => {
 function mostrarNovedadesVersion() {
   const meta = st.getMeta();
   if (meta.visto35) return;
+  if (vieneDeRecarga()) return; // 3.8.4: tras reiniciar por la voz no se interrumpe con avisos
   st.setMeta({ visto20: true, visto30: true, visto31: true, visto32: true, visto33: true, visto34: true, visto35: true });
   if (puerta() || (!meta.ultimoSync && !meta.demo)) return; // instalación nueva: no hay nada que comparar
   preguntar({
