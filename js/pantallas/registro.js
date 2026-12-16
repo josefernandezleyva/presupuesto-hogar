@@ -12,6 +12,7 @@ import { aplicarSquircle } from '../squircle.js';
 import { mensajeError } from '../api.js';
 import { puntoCat, pedirAnular } from './comun.js';
 import { premiarMascota } from '../mascota.js';
+import { interpretar } from '../dictado.js';
 
 const np = (v) => { const x = parseMonto(v); return isNaN(x) ? 0 : Math.min(100, Math.max(0, x)); };
 
@@ -622,6 +623,75 @@ function hojaCategorias(c) {
     ${c.admin ? '<button type="button" class="btn ghost wide" data-a="nueva-cat">+ Nueva categoría</button>' : ''}`;
 }
 
+
+/* ------------------------------------------------------------- Dictado --- */
+// 3.7 · «Dilo o escríbelo»: el texto viene del dictado del teclado del celular; la app lo interpreta aquí mismo
+// (sin servicios externos) y rellena el formulario. Nunca guarda sola: la persona revisa y toca Guardar.
+
+function dictadoHtml(c) {
+  const e = c.estado;
+  return `<section class="dic" aria-labelledby="dic-l">
+    <label class="lbl" id="dic-l" for="dictado">Dilo o escríbelo</label>
+    <div class="dic-fila">
+      <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="Ej.: 8.90 taxi ayer" value="${esc(e.dictado || '')}">
+      <button type="button" class="btn pri mini dic-b" data-a="dictado-leer">Rellenar</button>
+    </div>
+    <p class="xs muted dic-ayuda">Toca el micrófono del teclado y habla: monto, en qué, y si quieres fecha, moneda o quién pagó.</p>
+    <p class="sm dic-res" id="dicRes" role="status" aria-live="polite">${e.dictadoRes ? esc(e.dictadoRes) : ''}</p>
+  </section>`;
+}
+
+function opcionesDictado(c) {
+  const { S } = c;
+  const historial = [];
+  for (const g of S.Gastos || []) {
+    if (g.estado === L.ESTADO.ANUL || Number(g.eliminado) === 1 || !g.nota || !g.categoria_id) continue;
+    historial.push({ nota: g.nota, categoria_id: g.categoria_id, fecha: g.fecha || '' });
+  }
+  historial.sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  return {
+    hoy: hoy(), yo: c.meta.personaId,
+    categorias: L.categorias(S).map((x) => ({ id: x.id, nombre: x.nombre, grupo: x.grupo || '' })),
+    personas: L.personas(S).map((p) => ({ id: p.id, nombre: p.nombre, alias: p.alias })),
+    historial: historial.slice(0, 600)
+  };
+}
+
+function aplicarDictado(c, r) {
+  const e = c.estado;
+  const partes = [];
+  if (r.monto !== null && r.monto > 0) { e.monto = Number.isInteger(r.monto) ? String(r.monto) : r.monto.toFixed(2); }
+  if (r.moneda) { e.moneda = r.moneda; e.tcManual = false; }
+  if (r.fecha) { e.fecha = r.fecha; e.mesInicio = mesDe(r.fecha); if (!e.pagadoManual) e.pagado = r.fecha > hoy() ? '0' : '1'; if (e.rep === 'hogar') cargarPcts(c, L.participacion(c.S, mesDe(r.fecha))); }
+  if (e.moneda === 'USD' && !e.tcManual) e.tc = String(L.tipoCambio(c.S, mesDe(e.fecha)) || '');
+  if (r.pagado_por) e.pagado_por = r.pagado_por;
+  e.dupOk = false;
+  if (r.nota) { e.nota = r.nota; e.notaPropuesta = false; }
+  const cat = r.seguro ? L.categoria(c.S, r.candidatos[0].id) : null;
+  if (cat) { e.categoria_id = cat.id; if (!e.tipoManual) e.tipo = ''; if (!e.nota) e.nota = cat.nombre; }
+  ['monto', 'nota', 'categoria', 'tc'].forEach((k) => { if (e.falta?.campo === k) e.falta = null; });
+  if (e.monto && parseMonto(e.monto) > 0) partes.push(fmt(parseMonto(e.monto), { moneda: e.moneda }));
+  if (cat) partes.push(cat.nombre);
+  if (r.fecha) partes.push(r.fecha === hoy() ? 'hoy' : fechaCorta(r.fecha));
+  if (r.pagado_por) partes.push('pagó ' + (L.persona(c.S, r.pagado_por)?.alias || L.persona(c.S, r.pagado_por)?.nombre?.split(' ')[0] || ''));
+  e.dictadoRes = partes.length ? 'Entendí: ' + partes.join(' · ') : 'No pude sacar un monto ni una categoría. Prueba con «8.90 taxi».';
+  return cat;
+}
+
+function preguntarCategoriaDictado(c, r) {
+  const { S } = c;
+  let lista = r.candidatos.map((x) => L.categoria(S, x.id)).filter(Boolean);
+  const hay = lista.length > 0;
+  if (!hay) lista = frecuentes(S);
+  const botones = lista.map((x) => `<button type="button" class="cat-op" data-a="dictadoCat" data-v="${esc(x.id)}"><span class="row-m"><span class="row-t">${esc(x.nombre)}</span></span></button>`).join('');
+  c.preguntar({
+    titulo: hay ? '¿En qué categoría?' : 'No reconocí la categoría',
+    texto: hay ? `Escuché «${r.nota || r.texto}» y podría ser cualquiera de estas:` : `Escuché «${r.nota || r.texto}». Elige una:`,
+    html: `<div class="cat-l">${botones}<button type="button" class="cat-op" data-a="dictadoOtra"><span class="row-m"><span class="row-t">Otra categoría…</span></span></button></div>`,
+    botones: [], cancelar: 'Ahora no'
+  });
+}
+
 /* --------------------------------------------------------------- Vista --- */
 
 const pantalla = {
@@ -664,6 +734,7 @@ const pantalla = {
       ${bloqueado ? alerta('warn', anulado ? 'Este gasto está anulado' : `${nombreMes(g.mes)} está cerrado`, anulado ? 'No cuenta en los totales.' : 'Solo se puede ver.') : ''}
       ${plan ? `<p class="muted sm center">${plan.modalidad === 'Cuotas' ? `<a class="link" href="#/plan/${esc(plan.id)}">Cuota ${esc(g.nro_cuota)} de ${esc(plan.nro_cuotas)}</a>` : 'Gasto mensual'} · ${esc(plan.descripcion)} · ${g.estado === L.ESTADO.CONF ? 'Pagado' : g.estado === L.ESTADO.PROG ? 'Por pagar' : esc(g.estado)}</p>` : ''}
 
+      ${!edit && !bloqueado ? dictadoHtml(c) : ''}
       ${recientesHtml(c)}
       <section class="monto31${e.falta?.campo === 'monto' ? ' error' : ''}" data-err="monto">
         <div class="cur-seg" role="group" aria-label="Moneda">
@@ -747,6 +818,11 @@ const pantalla = {
     if (nota && !nota.dataset.enter) {
       nota.dataset.enter = '1';
       nota.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); nota.blur(); } });
+    }
+    const dic = raiz.querySelector('#dictado');
+    if (dic && !dic.dataset.enter) {
+      dic.dataset.enter = '1';
+      dic.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); dic.blur(); raiz.querySelector('[data-a="dictado-leer"]')?.click(); } });
     }
     const monto = raiz.querySelector('#monto');
     if (monto && !monto.dataset.enter) {
@@ -839,6 +915,31 @@ const pantalla = {
   },
 
   acciones: {
+    'dictado-leer'(c) {
+      const e = c.estado;
+      const texto = String(e.dictado || '').trim();
+      if (!texto) { e.dictadoRes = 'Escribe o dicta primero, por ejemplo «8.90 taxi».'; c.render(); return; }
+      const r = interpretar(texto, opcionesDictado(c));
+      aplicarDictado(c, r);
+      c.render();
+      const sinCat = !r.seguro && r.monto !== null;
+      if (sinCat) preguntarCategoriaDictado(c, r);
+      else if (r.monto !== null) c.avisar('Listo: revisa y toca Guardar');
+    },
+    dictadoCat(c, d) {
+      const e = c.estado;
+      const cat = L.categoria(c.S, d.v);
+      e.categoria_id = d.v;
+      if (cat && !e.nota) e.nota = cat.nombre;
+      if (['categoria', 'nota'].includes(e.falta?.campo)) e.falta = null;
+      if (!e.tipoManual) e.tipo = '';
+      if (cat) e.dictadoRes = /^Entendí:/.test(e.dictadoRes || '') ? e.dictadoRes + ' · ' + cat.nombre : 'Entendí: ' + cat.nombre;
+      c.preguntar(null);
+      if (e.monto && parseMonto(e.monto) > 0) c.avisar('Listo: revisa y toca Guardar');
+    },
+    dictadoOtra(c) {
+      c.preguntar({ titulo: 'Categoría', html: hojaCategorias(c), botones: [], cancelar: 'Cerrar' });
+    },
     'usar-sugerido'(c) {
       const g = c.S.Gastos.find((x) => x.id === c.estado.id);
       const sug = L.montoSugerido(c.S, g);

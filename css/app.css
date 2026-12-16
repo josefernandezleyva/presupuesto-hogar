@@ -1429,3 +1429,13 @@ main.buscando .filtro-b, main.buscando .seg-estado { display: none; }
 .fijos-plan small { font-size: 0.8667rem; font-weight: 600; }
 .fijos-plan b { font-weight: 700; }
 .fijos-plan.bad-t { color: var(--bad-ink); }
+
+/* 3.7 · Dictado */
+.dic { display: grid; gap: 6px; margin: 0 0 14px; padding: 12px 14px; border-radius: 18px; background: var(--card); box-shadow: var(--sombra-s, 0 1px 0 rgba(0,0,0,.04)); }
+.dic .lbl { margin: 0; }
+.dic-fila { display: flex; gap: 8px; align-items: center; }
+.dic-fila .input { flex: 1; min-width: 0; }
+.dic-b { flex: none; }
+.dic-ayuda { margin: 0; }
+.dic-res { margin: 0; min-height: 0; color: var(--accent-text); font-weight: 600; }
+.dic-res:empty { display: none; }
