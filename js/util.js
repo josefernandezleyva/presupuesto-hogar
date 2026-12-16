@@ -8,6 +8,9 @@ export function uuid() {
   });
 }
 
+/** Versión de la app: viene de js/version.js (única fuente). */
+export const APP_VERSION = globalThis.APP_VERSION || '?';
+
 export const r2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 export const num = (v) => (v === '' || v === null || v === undefined || isNaN(Number(v)) ? 0 : Number(v));
 

@@ -1,11 +1,12 @@
 // Service worker: guarda la app en el celular para que abra sin conexión.
-// Al publicar una versión nueva, cambia VERSION para que los celulares la descarguen.
+// La versión vive solo en js/version.js (también la ve la pantalla). Al cambiarla, el celular descarga la nueva.
 
-const VERSION = 'pp-3.5.0';
+importScripts('./js/version.js');
+const VERSION = 'pp-' + self.APP_VERSION;
 const ARCHIVOS = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/main.js', './js/store.js', './js/api.js', './js/demo.js', './js/logic.js', './js/ops.js',
-  './js/util.js', './js/ui.js', './js/avisos.js', './js/tema.js', './js/squircle.js', './js/idb.js', './js/evidencia.js', './js/charts.js', './js/ejemplo.js', './js/iconos.js',
+  './js/version.js', './js/util.js', './js/ui.js', './js/avisos.js', './js/tema.js', './js/squircle.js', './js/idb.js', './js/evidencia.js', './js/charts.js', './js/ejemplo.js', './js/iconos.js',
   './js/pantallas/comun.js', './js/pantallas/inicio.js', './js/pantallas/gastos.js', './js/pantallas/registro.js',
   './js/pantallas/cierre.js', './js/pantallas/analisis.js', './js/pantallas/mas.js', './js/pantallas/maestros.js',
   './js/pantallas/plan.js', './js/pantallas/conectar.js', './js/pantallas/reporte.js', './js/pantallas/novedades.js', './js/pantallas/detalle.js', './js/pantallas/anulados.js', './js/pantallas/calendario.js', './js/pantallas/practicas.js', './js/mascota.js', './js/moti-arte.js',

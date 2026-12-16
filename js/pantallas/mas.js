@@ -3,7 +3,7 @@
 import * as L from '../logic.js';
 import * as ops from '../ops.js';
 import * as st from '../store.js';
-import { esc, fmt, fmt0, nombreMes, sumarMeses, parseMonto, num, r2, mesActual, SIMBOLO } from '../util.js';
+import { esc, fmt, fmt0, nombreMes, sumarMeses, parseMonto, num, r2, mesActual, SIMBOLO, APP_VERSION } from '../util.js';
 import { encabezado, barraMes, tabbar, fila, avatar, icono, alerta, segmentado, dinero0 } from '../ui.js';
 import { lineaSync, tarjetaPropuesta, usarPropuesta, placa } from './comun.js';
 import { borrarDemo } from '../demo.js';
@@ -51,7 +51,7 @@ const menu = {
         ${(() => { const n = S.Gastos.filter((g) => g.estado === L.ESTADO.ANUL).length; return fila({ izq: placa('anulado', '#9B2C1F', 34), titulo: 'Gastos anulados', sub: n ? `${n} para revisar o restaurar` : 'Ninguno por ahora', der: flecha, href: '#/anulados' }); })()}
         ${fila({ izq: placa(c.sync.error ? 'sinConexion' : 'nubeOk', c.sync.error ? '#B26B00' : 'var(--accent)', 34), titulo: 'Ajustes y sincronización', sub: lineaSync(c).replace(/<[^>]+>/g, ''), der: flecha, href: '#/ajustes' })}
       </section>
-      <p class="xs muted center">Presupuesto del Hogar · versión 3.4</p>
+      <p class="xs muted center">Presupuesto del Hogar · versión ${APP_VERSION}</p>
     </main>`;
   }
 };
@@ -255,7 +255,7 @@ const ajustes = {
         <button class="btn ghost bad-t" data-a="desconectar">Desconectar y borrar datos de este celular</button>
         <p class="xs muted">Los datos de la hoja no se borran.</p>
       </section>
-      <p class="xs muted center" id="version">Presupuesto del Hogar · versión 3.5${!meta.demo && meta.ultimoSync ? ` · Code.gs ${esc(meta.codigoServidor || (num(meta.schemaServidor) >= 4 ? '1.4' : 'anterior'))}` : ''}</p>
+      <p class="xs muted center" id="version">Presupuesto del Hogar · versión ${APP_VERSION}${!meta.demo && meta.ultimoSync ? ` · Code.gs ${esc(meta.codigoServidor || (num(meta.schemaServidor) >= 4 ? '1.4' : 'anterior'))}` : ''}</p>
       <p class="xs muted center">Copia en este celular: ${st.infoCopia().gastos} ${st.infoCopia().gastos === 1 ? 'gasto' : 'gastos'}, en ${esc(st.infoCopia().donde)}</p>
     </main>`;
   },
