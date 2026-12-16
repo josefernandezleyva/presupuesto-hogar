@@ -1436,6 +1436,8 @@ main.buscando .filtro-b, main.buscando .seg-estado { display: none; }
 .mic38 { width: 104px; height: 104px; border-radius: 52px; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 35%, transparent); margin-bottom: 6px; cursor: pointer; }
 .mic38 .ic { width: 44px; height: 44px; }
 .mic38:active { transform: scale(.96); }
+label.mic38 { -webkit-tap-highlight-color: transparent; }
+.voz-ayuda { max-width: 34ch; }
 .voz38.oye .mic38 { background: var(--bad); animation: oye38 1.4s ease-out infinite; }
 @keyframes oye38 { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--bad) 40%, transparent); } 70% { box-shadow: 0 0 0 24px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 @media (prefers-reduced-motion: reduce) { .voz38.oye .mic38 { animation: none; } }

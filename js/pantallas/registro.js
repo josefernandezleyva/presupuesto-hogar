@@ -644,12 +644,17 @@ function vozHtml(c) {
   const teclado = usaTeclado(c);
   const oye = !!e.escuchando;
   return `<section class="voz38${oye ? ' oye' : ''}" aria-labelledby="voz-t">
-    <button type="button" class="mic38" data-a="vozIniciar" aria-label="${oye ? 'Dejar de escuchar' : teclado ? 'Dictar con el teclado' : 'Dictar el gasto'}">${icono('micro', 44)}</button>
+    ${teclado && !oye
+      // 3.8.3 · En iPhone el teclado solo se abre de forma fiable con un toque directo sobre el campo:
+      // el micrófono es una etiqueta del campo (no un botón que enfoca por código).
+      ? `<label class="mic38" for="dictado" aria-label="Dictar con el teclado">${icono('micro', 44)}</label>`
+      : `<button type="button" class="mic38" data-a="vozIniciar" aria-label="${oye ? 'Dejar de escuchar' : 'Dictar el gasto'}">${icono('micro', 44)}</button>`}
     ${oye ? `<p class="sm muted" id="voz-t">Escuchando…</p>
       <p class="voz-vivo" id="vozVivo" aria-live="polite">${esc(e.vozTexto || '')}</p>
       <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>`
     : `<h2 class="voz-h" id="voz-t">${teclado ? 'Toca y dicta tu gasto' : 'Toca y di tu gasto'}</h2>
       <p class="sm muted">${teclado ? 'Se abre el teclado: toca su micrófono, di monto y en qué (y si quieres fecha, dólares o quién pagó) y luego la flecha.' : 'Monto y en qué. Si quieres: fecha, dólares o quién pagó.'}</p>
+      ${teclado ? '<p class="xs muted voz-ayuda">¿No ves el micrófono en el teclado? Actívalo en Ajustes › General › Teclado › Dictado. El iPhone no pide permiso: el dictado es del teclado.</p>' : ''}
       <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
       ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
       <div class="voz-esc">
