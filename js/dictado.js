@@ -200,6 +200,35 @@ export function puntuarCategorias(texto, categorias, historial = []) {
   return [...puntos.entries()].filter(([id]) => validas.has(id)).map(([id, p]) => ({ id, puntos: Math.round(p * 100) / 100 })).sort((a, b) => b.puntos - a.puntos);
 }
 
+/** Palabras que señalan un grupo aunque no lo nombren. La clave se compara con el nombre del grupo. */
+const CONTEXTO = { vacacion: ['viaje', 'viajes', 'vacacion', 'vacaciones', 'paseo', 'turismo', 'tour', 'excursion', 'feriado largo'] };
+const prefijoComun = (a, b, n = 6) => a.length >= n && b.length >= n && a.slice(0, n) === b.slice(0, n);
+
+/**
+ * Si el texto apunta a un grupo distinto del de la categoría elegida y ese grupo tiene una categoría equivalente
+ * (mismo nombre que el grupo de la elegida, o que comparte palabras con ella o con lo dicho), devuelve su id.
+ */
+export function alternaPorContexto(texto, categorias, elegidaId) {
+  const elegida = categorias.find((c) => c.id === elegidaId);
+  if (!elegida) return null;
+  const tt = tokens(texto);
+  const nt = norm(texto);
+  const grupos = new Set();
+  for (const c of categorias) {
+    const g = norm(c.grupo);
+    if (!g || g === norm(elegida.grupo)) continue;
+    const gTok = tokens(c.grupo);
+    const nombra = gTok.some((n) => tt.some((t) => coincide(t, n)));
+    const porContexto = Object.entries(CONTEXTO).some(([k, ps]) => g.includes(k) && ps.some((p) => new RegExp('\\b' + p + '\\b').test(nt)));
+    if (nombra || porContexto) grupos.add(g);
+  }
+  if (!grupos.size) return null;
+  const ref = [...tokens(elegida.grupo), ...tokens(elegida.nombre), ...tt];
+  const igual = (a, b) => coincide(a, b) || prefijoComun(a, b);
+  const cand = categorias.filter((c) => c.id !== elegidaId && grupos.has(norm(c.grupo)) && tokens(c.nombre).some((n) => ref.some((r) => igual(n, r))));
+  return cand[0]?.id || null;
+}
+
 /**
  * Interpreta el dictado.
  * opciones: { hoy:'YYYY-MM-DD', categorias:[{id,nombre,grupo}], personas:[{id,nombre,alias}], yo: id, historial:[{nota,categoria_id}] }
@@ -271,11 +300,19 @@ export function interpretar(texto, opciones = {}) {
   if (res.nota) res.nota = res.nota.charAt(0).toUpperCase() + res.nota.slice(1);
 
   // Categoría
-  const cat = puntuarCategorias(res.nota || t, opciones.categorias || [], opciones.historial || []);
+  const cats = opciones.categorias || [];
+  const cat = puntuarCategorias(res.nota || t, cats, opciones.historial || []);
   res.candidatos = cat.slice(0, 4);
   if (cat.length) {
     const [a, b] = cat;
     res.seguro = a.puntos >= 2 && (!b || b.puntos <= a.puntos * 0.6);
+  }
+  // 3.8.2 · El motivo también cuenta: «taxi por viaje» apunta al grupo Vacaciones. Si ahí hay una categoría
+  // equivalente a la elegida (Transporte de Vacaciones frente a Taxi y movilidad), se pregunta entre las dos.
+  const alterna = alternaPorContexto(res.nota || t, cats, cat[0]?.id);
+  if (alterna) {
+    res.candidatos = [cat[0], { id: alterna, puntos: cat[0].puntos }, ...res.candidatos.filter((x) => x.id !== cat[0].id && x.id !== alterna)].slice(0, 4);
+    res.seguro = false;
   }
   return res;
 }

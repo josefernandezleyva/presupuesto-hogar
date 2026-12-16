@@ -31,7 +31,6 @@ t('mayra pagó 80 soles en wong',{monto:80,pagado_por:'p2'});
 t('cuarenta y cinco con cincuenta soles menú',{monto:45.5,moneda:'PEN'});
 t('3 dólares 50 taxi',{monto:3.5,moneda:'USD'});
 t('gasté 100 soles en la farmacia hoy',{monto:100,fecha:'2026-12-16'});
-if (fallos) process.exit(1);
 t('ocho noventa taxi',{monto:8.9,cat:'c1'});
 t('doce cincuenta menú',{monto:12.5});
 t('cuarenta y cinco cincuenta wong',{monto:45.5});
@@ -39,4 +38,11 @@ t('8 90 taxi',{monto:8.9});
 t('ciento veinte soles',{monto:120});
 t('dos mil quinientos',{monto:2500});
 t('veinte soles 3 personas',{monto:20});
+// 3.8.2 · el motivo ayuda a elegir la categoría (grupo Vacaciones)
+{
+  const cs=[{id:'tx',nombre:'Taxi y movilidad',grupo:'Transporte'},{id:'tv',nombre:'Transporte',grupo:'Vacaciones'},{id:'me',nombre:'Menú',grupo:'Alimentación'},{id:'al',nombre:'Alimentos',grupo:'Vacaciones'},{id:'di',nombre:'Diversión',grupo:'Ocio y suscripciones'}];
+  const oo={hoy:'2026-12-16',categorias:cs,personas:[],historial:[]};
+  const casos=[['8.90 taxi por viaje',['tx','tv'],false,'Taxi por viaje'],['8.90 taxi',['tx'],true,'Taxi'],['8.90 taxi de ocio',['tx'],true,'Taxi de ocio'],['45 menú en el viaje',['me','al'],false,'Menú en el viaje']];
+  for (const [txt,ids,seg,nota] of casos){ const r=interpretar(txt,oo); const okc=ids.every((id,i)=>r.candidatos[i]?.id===id) && r.seguro===seg && r.nota===nota; if(!okc){fallos++;console.log('FALLA',txt,JSON.stringify(r.candidatos),r.seguro,r.nota);} else console.log('ok  ',txt,'→',r.nota,ids.join('/'),seg); }
+}
 if (fallos) process.exit(1);

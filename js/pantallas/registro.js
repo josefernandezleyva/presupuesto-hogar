@@ -750,9 +750,11 @@ function resumenHtml(c) {
       <input id="monto" class="monto-i res-i" data-f="monto" data-keep inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="0.00" value="${esc(e.monto)}"${invalido(e, 'monto')}>
     </div>
     ${errorDe(e, 'monto')}
-    <label class="sr" for="nota">Descripción</label>
-    <input id="nota" class="res-nota" data-f="nota" data-keep maxlength="${ops.MAX_DESCRIPCION}" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="¿En qué gastaste?" value="${esc(e.nota)}"${invalido(e, 'nota')}>
-    ${errorDe(e, 'nota')}
+    <div class="res-desc${e.falta?.campo === 'nota' ? ' error' : ''}" data-err="nota">
+      <label class="lbl" for="nota">Descripción</label>
+      <input id="nota" class="input desc-i" data-f="nota" data-keep maxlength="${ops.MAX_DESCRIPCION}" autocomplete="off" autocapitalize="sentences" enterkeyhint="done" placeholder="En qué y para qué. Ej.: Taxi por viaje" value="${esc(e.nota)}"${invalido(e, 'nota')}>
+      ${errorDe(e, 'nota')}
+    </div>
     <div class="res-tags" data-err="categoria" tabindex="-1">
       ${cat ? tag('data-a="listaCat" aria-label="Categoría: ' + esc(cat.nombre) + '. Toca para cambiar"', `${puntoCat(cat)} ${esc(cat.nombre)}`, 'ok') : tag('data-a="listaCat"', '¿Categoría?', 'duda')}
       <label class="tag38 ok tag-f">${esc(e.fecha === hoy() ? 'Hoy' : fechaCorta(e.fecha))}<input type="date" data-f="fecha" data-r value="${esc(e.fecha)}" aria-label="Fecha: ${esc(fechaCorta(e.fecha))}. Toca para cambiarla"></label>
@@ -762,7 +764,7 @@ function resumenHtml(c) {
       ${e.modalidad !== 'Unico' ? tag('data-a="panel" data-k="modo" aria-haspopup="dialog"', esc(modoTexto(c, null, null)), 'ok') : ''}
     </div>
     ${duda && duda.length ? `<div class="res-duda" role="group" aria-label="Elige la categoría"><span class="sm">${e.dudaCats?.length ? '¿En qué categoría?' : 'Elige la categoría:'}</span>
-      <div class="res-op">${duda.map((x) => `<button type="button" class="chip" data-a="dictadoCat" data-v="${esc(x.id)}">${puntoCat(x)} ${esc(x.nombre)}</button>`).join('')}<button type="button" class="chip" data-a="listaCat">Otra…</button></div></div>` : ''}
+      <div class="res-op">${duda.map((x) => `<button type="button" class="chip" data-a="dictadoCat" data-v="${esc(x.id)}">${puntoCat(x)} ${esc(x.nombre)}${x.grupo && x.grupo !== x.nombre ? ` <span class="muted">· ${esc(x.grupo)}</span>` : ''}</button>`).join('')}<button type="button" class="chip" data-a="listaCat">Otra…</button></div></div>` : ''}
     ${errorDe(e, 'categoria')}
     <div id="uso">${usoHtml(c)}</div>
     ${e.oido ? `<p class="xs muted res-oido">Escuché: «${esc(e.oido)}»</p>` : ''}
