@@ -10,6 +10,7 @@ import { borrarDemo } from '../demo.js';
 import { leerMascota, guardarMascota, svgDe, COLORES as COLORES_MASC, NOMBRES as NOMBRES_MASC, EDAD as EDAD_MASC, UMBRAL as UMBRAL_MASC } from '../mascota.js';
 import { pendientes as fotosPendientes, procesarCola, estadoCola } from '../evidencia.js';
 import { mensajeError } from '../api.js';
+import { leerDiagnostico, borrarDiagnostico, appInstaladaIOS } from '../voz.js';
 import { ACENTOS, PERSONAL, colorDe, MODOS, ESTILOS, MATERIALES, ESQUINAS, ICONOS, leerTema, guardarTema, leerIcono, guardarIcono, AUTO_TIPOS, modoEfectivo, textoAutomatico, elegirAspecto, ponerAutomatico, lugarSol, solDelDia, horaCorta } from '../tema.js';
 
 const flecha = icono('adelante', 18);
@@ -227,6 +228,7 @@ const ajustes = {
       <h3 class="dia">Avisos</h3>
       <section class="card list">
         ${fila({ izq: icono('campana', 22), titulo: 'Avisos de gastos nuevos', sub: meta.demo ? 'No disponibles en el modo de ejemplo' : meta.avisos ? 'Activados en este iPhone' : 'Desactivados', der: icono('adelante', 18), href: '#/avisos' })}
+        ${fila({ izq: icono('micro', 22), titulo: 'Diagnóstico de voz', sub: (() => { const n = leerDiagnostico().length; return n ? `${n} intento${n === 1 ? '' : 's'} registrado${n === 1 ? '' : 's'} en este iPhone` : 'Sin intentos registrados'; })(), der: icono('adelante', 18), href: '#/diagvoz' })}
       </section>
       <h3 class="dia">Sincronización</h3>
       <section class="card stack">
@@ -485,5 +487,45 @@ function segmentadoTema(k, opciones, sel, label) {
   return `<div class="seg" role="group" aria-label="${esc(label)}">${opciones.map((o) => `<button type="button" class="${o.v === sel ? 'on' : ''}" data-a="${k}" data-v="${o.v}" aria-pressed="${o.v === sel}">${esc(o.l)}</button>`).join('')}</div>`;
 }
 
-export default { mas: menu, ingresos, presupuesto, cambio, ajustes, apariencia };
+
+/* --------------------------------------------- 3.8.5 · Diagnóstico de voz --- */
+
+const FIN_TXT = { texto: 'Entregó texto', 'colgado-tras-fondo': 'Colgado (sin texto)', 'sin-resultado': 'No escuchó nada', 'no-speech': 'No escuchó nada',
+  cancelado: 'Cancelado', 'segundo-plano': 'Cortado: app en segundo plano', pagehide: 'Cortado: app cerrada', 'not-allowed': 'Sin permiso', 'service-not-allowed': 'Sin permiso',
+  network: 'Sin conexión', 'audio-capture': 'Micrófono no disponible' };
+
+function textoDiagnostico(lista) {
+  const cab = [`App ${APP_VERSION} · ${appInstaladaIOS() ? 'instalada (inicio)' : 'navegador'} · ${navigator.userAgent.replace(/^.*?\(([^)]*)\).*$/, '$1').slice(0, 60)}`];
+  return cab.concat(lista.map((r, i) => {
+    const h = new Date(r.t).toLocaleString('es-PE', { hour12: false });
+    const ev = (r.eventos || []).map(([ms, n, d]) => `   ${String(ms).padStart(5)} ms ${n}${d ? ' · ' + d : ''}`).join('\n');
+    return `#${lista.length - i} ${h} · v${r.v} · ${r.via || 'iphone'} · uso ${r.uso ?? '?'} en la página · segundo plano ${r.fondo ?? '?'}${r.vigilado ? ' · vigilado' : ''}\n   → ${FIN_TXT[r.fin] || r.fin} (${r.ms ?? '?'} ms)${ev ? '\n' + ev : ''}`;
+  })).join('\n');
+}
+
+const diagvoz = {
+  vista() {
+    const lista = leerDiagnostico();
+    return `${encabezado({ titulo: 'Diagnóstico de voz' })}
+    <main class="pad">
+      <p class="muted sm">Lo que respondió el micrófono en cada intento de dictado en este iPhone (los últimos 15). Si la voz falla, comparte este texto para revisarlo.</p>
+      ${lista.length ? `<section class="card list">${lista.map((r, i) => `<details class="diag-i"><summary class="row"><span class="row-m"><span class="row-t">${esc(FIN_TXT[r.fin] || r.fin)}</span><span class="row-s">${esc(new Date(r.t).toLocaleString('es-PE', { hour12: false }))} · intento ${esc(String(r.uso ?? '?'))} en la apertura${r.fondo ? ' · tras segundo plano' : ''}</span></span><span class="muted sm num">${esc(String(Math.round((r.ms || 0) / 100) / 10))} s</span></summary><pre class="xs">${esc((r.eventos || []).map(([ms, n, d]) => `${String(ms).padStart(5)} ms ${n}${d ? ' · ' + d : ''}`).join('\n') || 'Sin eventos')}</pre></details>`).join('')}</section>
+      <div class="actions"><button class="btn pri" data-a="compartir-diag">Compartir el diagnóstico</button><button class="btn sec" data-a="copiar-diag">Copiar</button><button class="btn sec" data-a="borrar-diag">Borrar</button></div>`
+      : '<section class="card"><p class="sm muted">Todavía no hay intentos. Dicta un gasto y vuelve aquí.</p></section>'}
+    </main>`;
+  },
+  acciones: {
+    async 'compartir-diag'(c) {
+      const t = textoDiagnostico(leerDiagnostico());
+      if (navigator.share) { try { await navigator.share({ title: 'Diagnóstico de voz', text: t }); return; } catch { /* cancelado */ return; } }
+      try { await navigator.clipboard.writeText(t); c.avisar('Copiado'); } catch { c.avisar('No se pudo compartir'); }
+    },
+    async 'copiar-diag'(c) {
+      try { await navigator.clipboard.writeText(textoDiagnostico(leerDiagnostico())); c.avisar('Diagnóstico copiado'); } catch { c.avisar('No se pudo copiar'); }
+    },
+    'borrar-diag'(c) { borrarDiagnostico(); c.render(); c.avisar('Diagnóstico borrado'); }
+  }
+};
+
+export default { mas: menu, ingresos, presupuesto, cambio, ajustes, apariencia, diagvoz };
 export { r2, SIMBOLO, mesActual };

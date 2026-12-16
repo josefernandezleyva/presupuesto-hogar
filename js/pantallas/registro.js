@@ -14,6 +14,8 @@ import { puntoCat, pedirAnular } from './comun.js';
 import { premiarMascota } from '../mascota.js';
 import { interpretar } from '../dictado.js';
 import * as voz from '../voz.js';
+import * as grab from '../grabar.js';
+import { llamar } from '../api.js';
 
 const np = (v) => { const x = parseMonto(v); return isNaN(x) ? 0 : Math.min(100, Math.max(0, x)); };
 
@@ -646,6 +648,22 @@ function vozHtml(c) {
   const e = c.estado;
   const teclado = usaTeclado(c);
   const oye = !!e.escuchando;
+  if (e.transcribiendo) {
+    return `<section class="voz38 tx" aria-busy="true" aria-labelledby="voz-t">
+      <div class="mic38 espera" aria-hidden="true"><span class="giro"></span></div>
+      <h2 class="voz-h" id="voz-t">Transcribiendo…</h2>
+      <p class="sm muted">Un momento: estamos pasando tu voz a texto.</p>
+    </section>`;
+  }
+  if (oye && e.viaVoz === 'grabar') {
+    return `<section class="voz38 oye" aria-labelledby="voz-t">
+      <button type="button" class="mic38" data-a="vozParar" aria-label="Terminar">${icono('micro', 44)}</button>
+      <div class="voz-nivel" id="vozNivel" aria-hidden="true">${'<i></i>'.repeat(7)}</div>
+      <p class="sm muted" id="voz-t">Te escucho… se detiene solo cuando termines <span class="num" id="vozTiempo"></span></p>
+      <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>
+      <button type="button" class="link sm" data-a="vozCancelar">Cancelar</button>
+    </section>`;
+  }
   return `<section class="voz38${oye ? ' oye' : ''}" aria-labelledby="voz-t">
     ${teclado && !oye
       // 3.8.3 · En iPhone el teclado solo se abre de forma fiable con un toque directo sobre el campo:
@@ -660,6 +678,7 @@ function vozHtml(c) {
       ${teclado ? '<p class="xs muted voz-ayuda">¿No ves el micrófono en el teclado? Actívalo en Ajustes › General › Teclado › Dictado. El iPhone no pide permiso: el dictado es del teclado.</p>' : ''}
       <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
       ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>${e.vozLog?.length ? `<details class="voz-diag"><summary class="xs muted">Detalles para soporte</summary><pre class="xs">${esc(['v' + APP_VERSION + ' · segundo plano: ' + voz.vecesEnFondo(), ...e.vozLog].join('\n'))}</pre></details>` : ''}` : !teclado && voz.vieneDeRecarga() ? '<p class="sm voz-info" role="status">Reinicié el micrófono. Tócalo otra vez para dictar.</p>' : ''}
+      ${!oye && !teclado && !e.vozError && usarGrabacion(c) ? '<p class="xs muted">Se grabará tu voz y la transcribirá Gemini (el reconocimiento del iPhone ya se usó en esta apertura).</p>' : ''}
       <div class="voz-esc">
         <label class="sr" for="dictado">Escribe o dicta el gasto</label>
         <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
@@ -669,6 +688,89 @@ function vozHtml(c) {
   </section>
   ${oye ? '' : recientesHtml(c)}
   ${oye ? '' : '<button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>'}`;
+}
+
+
+/* ---- 3.8.5 · Híbrido: reconocimiento del iPhone y, si se cuelga, grabación propia + Gemini (Transcribir.gs) ---- */
+let grabarEnPagina = false; // en esta apertura el reconocimiento del iPhone ya se colgó o ya se usó: se graba directo
+
+/** ¿Está instalada la transcripción en el Apps Script? Se pregunta una vez cada 12 h (sin audio, no gasta la clave). */
+async function comprobarTranscripcion(c) {
+  const m = st.getMeta();
+  if (m.demo) { return !globalThis.__demoSinTranscribir; }
+  const cache = m.transcribir;
+  if (cache && Date.now() - cache.t < 12 * 3600e3) return !!cache.ok;
+  if (navigator.onLine === false) return !!cache?.ok;
+  try {
+    const r = await llamar(m, { action: 'transcribir' });
+    const ok = r && r.error === 'audio_invalido'; // instalado: rechazó el pedido vacío después de validar el código
+    const sabe = ok || ['accion_desconocida', 'sin_clave', 'clave_invalida'].includes(r?.error);
+    if (sabe) st.setMeta({ transcribir: { ok, t: Date.now(), error: ok ? '' : r.error } });
+    return ok;
+  } catch { return !!cache?.ok; }
+}
+const transcripcionLista = (c) => (c.meta.demo ? !globalThis.__demoSinTranscribir : !!st.getMeta().transcribir?.ok);
+/** Grabar directamente: hay transcripción y el reconocimiento del iPhone ya se usó (o se colgó) en esta apertura. */
+const usarGrabacion = (c) => grab.soporta() && transcripcionLista(c) && (grabarEnPagina || voz.usosEnPagina() >= 1 || voz.vecesEnFondo() > 0);
+
+const MSJ_GRABAR = {
+  permiso: 'No hay permiso para el micrófono. Actívalo en Ajustes del iPhone, o dicta con el teclado tocando el campo de abajo.',
+  'sin-voz': 'No escuché nada. Toca el micrófono y habla cerca del celular.',
+  'sin-soporte': 'Este celular no permite grabar dentro de la app. Dicta con el teclado tocando el campo de abajo.',
+  fallo: 'No se pudo grabar. Dicta con el teclado tocando el campo de abajo.',
+  accion_desconocida: 'La transcripción no está instalada en tu hoja (Transcribir.gs). Dicta con el teclado tocando el campo de abajo.',
+  sin_clave: 'Falta la clave de Gemini en el Apps Script (GEMINI_API_KEY).',
+  clave_invalida: 'La clave de Gemini no es válida. Revísala en las propiedades del Apps Script.',
+  limite_diario: 'Se alcanzó el límite de dictados de hoy. Dicta con el teclado.',
+  limite_gemini: 'Gemini está saturado en este momento. Intenta en un minuto o dicta con el teclado.',
+  audio_largo: 'La grabación fue muy larga. Di solo el gasto (hasta 30 segundos).',
+  vacio: 'No entendí la grabación. Intenta de nuevo, más cerca del celular.',
+  sin_conexion: 'Sin conexión: la transcripción necesita internet. Dicta con el teclado.',
+  tiempo_agotado: 'La transcripción tardó demasiado. Intenta de nuevo o dicta con el teclado.'
+};
+
+function iniciarGrabacion(c) {
+  const e = c.estado;
+  e.vozError = '';
+  e.viaVoz = 'grabar';
+  const t0 = Date.now();
+  const enRegistro = () => /^#\/nuevo/.test(location.hash) && c.estado === e;
+  const fallo = (cod) => {
+    voz.anotarDiagnostico({ via: 'grabacion', uso: voz.usosEnPagina(), fondo: voz.vecesEnFondo(), ms: Date.now() - t0, fin: cod });
+    e.escuchando = false; e.transcribiendo = false;
+    if (['accion_desconocida', 'sin_clave', 'clave_invalida'].includes(cod)) st.setMeta({ transcribir: { ok: false, t: Date.now(), error: cod } });
+    if (!enRegistro()) return;
+    e.vozError = MSJ_GRABAR[cod] || MSJ_GRABAR.fallo;
+    c.render();
+  };
+  const ok = grab.grabar({
+    nivel(v) {
+      document.querySelectorAll('#vozNivel i').forEach((b, i) => { const f = [0.5, 0.75, 0.9, 1, 0.9, 0.75, 0.5][i]; b.style.transform = `scaleY(${Math.max(0.12, Math.min(1, v * f * (0.85 + Math.random() * 0.3)))})`; });
+    },
+    tiempo(ms) { const el = document.getElementById('vozTiempo'); if (el) el.textContent = `0:${String(Math.floor(ms / 1000)).padStart(2, '0')}`; },
+    async fin({ wav }) {
+      e.escuchando = false;
+      if (!enRegistro()) return;
+      e.transcribiendo = true;
+      c.render();
+      let r;
+      try { r = await llamar(st.getMeta(), { action: 'transcribir', mime: 'audio/wav', data: wav }); } catch (err) { fallo(String(err.message || err)); return; }
+      if (!r || !r.ok) { fallo(r?.error || 'fallo'); return; }
+      const texto = String(r.texto || '').trim();
+      if (!texto) { fallo('vacio'); return; }
+      voz.anotarDiagnostico({ via: 'grabacion', uso: voz.usosEnPagina(), fondo: voz.vecesEnFondo(), ms: Date.now() - t0, fin: 'texto' });
+      e.transcribiendo = false;
+      if (!enRegistro()) return;
+      e.dictado = texto;
+      interpretarDictado(c, texto);
+    },
+    error: fallo
+  });
+  if (ok) {
+    e.escuchando = true;
+    addEventListener('hashchange', () => { grab.cancelar(); e.escuchando = false; }, { once: true });
+    c.render();
+  }
 }
 
 function opcionesDictado(c) {
@@ -912,6 +1014,11 @@ const pantalla = {
       nota.dataset.enter = '1';
       nota.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); nota.blur(); } });
     }
+    if (e.paso === 'voz' && !e.id && !c.meta.demo && !e.transcripcionPedida && voz.soporta()) {
+      e.transcripcionPedida = true;
+      const antes = transcripcionLista(c);
+      comprobarTranscripcion(c).then((ok) => { if (ok !== antes && c.estado === e && e.paso === 'voz' && !e.escuchando) c.render(); });
+    }
     const dic = raiz.querySelector('#dictado');
     if (dic && !dic.dataset.enter) {
       dic.dataset.enter = '1';
@@ -1015,13 +1122,15 @@ const pantalla = {
     },
     vozIniciar(c) {
       const e = c.estado;
-      if (e.escuchando) { voz.parar(); return; }
+      if (e.escuchando) { e.viaVoz === 'grabar' ? grab.parar() : voz.parar(); return; }
       // Sin reconocimiento en la app: el campo con el teclado (el foco debe darse dentro del toque para que iOS lo abra).
       if (usaTeclado(c)) {
         const el = document.getElementById('dictado');
         if (el) { el.focus(); el.select?.(); }
         return;
       }
+      if (usarGrabacion(c)) { iniciarGrabacion(c); return; }
+      e.viaVoz = 'voz';
       e.vozTexto = ''; e.vozError = '';
       const enRegistro = () => /^#\/nuevo/.test(location.hash) && c.estado === e;
       const recarga = voz.vieneDeRecarga();
@@ -1039,7 +1148,14 @@ const pantalla = {
           e.escuchando = false;
           if (!enRegistro()) return;
           if (cod === 'colgado-tras-fondo') {
-            // iOS dejó el reconocimiento «interrumpido» al volver de segundo plano: se recarga la app (una vez cada 90 s).
+            // 3.8.5 · Con la transcripción instalada, en vez de reiniciar se pasa a grabar (necesita un toque nuevo).
+            if (grab.soporta() && transcripcionLista(c)) {
+              grabarEnPagina = true;
+              e.vozError = 'El reconocimiento del iPhone no respondió. Toca el micrófono otra vez: grabaremos tu voz y la transcribirá Gemini.';
+              c.render();
+              return;
+            }
+            // Sin transcripción: iOS dejó el reconocimiento «interrumpido»; se recarga la app (una vez cada 90 s).
             if (voz.recargarPorVoz('#/nuevo')) return;
             voz.olvidarRecarga();
             e.vozError = 'El iPhone no reactivó el reconocimiento de voz ni después de reiniciar la app. Ciérrala desde el selector de apps (desliza hacia arriba) y ábrela de nuevo, o dicta con el teclado tocando el campo de abajo.';
@@ -1047,26 +1163,36 @@ const pantalla = {
             st.setMeta({ vozSinPermiso: true });
             c.meta.vozSinPermiso = true;
             e.vozError = 'No hay permiso para el micrófono o el reconocimiento de voz. Actívalo en Ajustes del iPhone › Privacidad y seguridad › Micrófono y Reconocimiento de voz. Mientras tanto, el micrófono abre el dictado del teclado.';
+          } else if ((cod === 'no-speech' || cod === 'sin-resultado') && grab.soporta() && transcripcionLista(c)) {
+            grabarEnPagina = true;
+            e.vozError = 'No llegó texto del reconocimiento del iPhone. Toca el micrófono otra vez: grabaremos tu voz y la transcribirá Gemini.';
           } else if (cod === 'no-speech' || cod === 'sin-resultado') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
           else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Dicta con el teclado tocando el campo de abajo.';
           else e.vozError = 'No se pudo escuchar. Toca el micrófono otra vez o dicta con el teclado tocando el campo de abajo.';
           c.render();
         }
-      }, { trasFondo: voz.vecesEnFondo() > 0 || !!recarga });
+      }, { trasFondo: voz.vecesEnFondo() > 0 || !!recarga || voz.usosEnPagina() >= 1 });
       if (ok) {
         e.escuchando = true;
         addEventListener('hashchange', () => { voz.cancelar(); e.escuchando = false; }, { once: true });
         // Si la app pasa a segundo plano mientras escucha, voz.js corta en el acto; al volver se limpia la pantalla.
+        // Al volver: si voz.js cortó la escucha (estuvo oculta de verdad), la pantalla deja de mostrar «Escuchando…».
         const alVolver = () => {
-          if (document.hidden) { e.escuchando = false; return; }
+          if (document.hidden) return;
+          if (voz.escuchando()) return; // aviso breve del sistema: sigue escuchando
           document.removeEventListener('visibilitychange', alVolver);
-          if (enRegistro()) c.render();
+          if (e.escuchando) { e.escuchando = false; if (enRegistro()) c.render(); }
         };
         document.addEventListener('visibilitychange', alVolver);
         c.render();
       }
     },
-    vozParar() { voz.parar(); },
+    vozParar(c) { c.estado.viaVoz === 'grabar' ? grab.parar() : voz.parar(); },
+    vozCancelar(c) {
+      grab.cancelar(); voz.cancelar();
+      Object.assign(c.estado, { escuchando: false, transcribiendo: false, vozError: '' });
+      c.render();
+    },
     vozReintentar(c) {
       st.setMeta({ vozSinPermiso: false });
       c.meta.vozSinPermiso = false;
@@ -1074,7 +1200,7 @@ const pantalla = {
       c.render();
     },
     aMano(c) {
-      voz.cancelar();
+      voz.cancelar(); grab.cancelar();
       Object.assign(c.estado, { paso: 'form', escuchando: false, montado: false });
       c.render();
     },

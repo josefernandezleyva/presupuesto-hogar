@@ -301,6 +301,8 @@ let audio = null;
 /** Ladrido corto y agudo, más grave a medida que crece. */
 function ladrido(veces = 2) {
   if (!leerMascota().sonido) return;
+  // 3.8.5 · En iPhone, un sonido puede dejar trabado el reconocimiento de voz: nada de ladridos en la pantalla de registro.
+  if (/^#\/(nuevo|gasto)/.test(location.hash)) return;
   try {
     audio = audio || new (window.AudioContext || window.webkitAudioContext)();
     if (audio.state === 'suspended') audio.resume();
@@ -318,6 +320,9 @@ function ladrido(veces = 2) {
       o.connect(f); f.connect(g); g.connect(audio.destination);
       o.start(t0); o.stop(t0 + 0.17);
     }
+    // Cerrar el audio al terminar para devolverle el micrófono al sistema.
+    const a = audio;
+    setTimeout(() => { try { a.close(); } catch { /* */ } if (audio === a) audio = null; }, veces * 190 + 400);
   } catch { /* sin audio */ }
 }
 const notas = (n = 2) => { for (let i = 0; i < n; i++) setTimeout(() => particula('nota', i % 2 ? '♫' : '♪', p.x + p.dir * W * .3, p.y - H * .95, p.dir * (10 + Math.random() * 14), -40 - Math.random() * 16), i * 260); };
