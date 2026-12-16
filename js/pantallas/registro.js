@@ -634,19 +634,22 @@ function hojaCategorias(c) {
 //   «form»    el formulario a mano, con fecha, quién pagó, reparto y pago plegados en una línea.
 // Nunca guarda sola: la persona revisa y toca Guardar. La interpretación ocurre en el celular (dictado.js).
 
+/** ¿El botón usa el dictado del teclado? En iPhone con la app instalada, sí de entrada (iOS no devuelve texto ahí). */
+const usaTeclado = (c) => !voz.soporta() || c.meta.vozTeclado === true || (voz.appInstaladaIOS() && c.meta.vozTeclado !== false);
+
 const EJEMPLOS = ['«8.90 taxi»', '«45 soles Wong ayer»', '«pagó Mayra 120 farmacia»'];
 
 function vozHtml(c) {
   const e = c.estado;
-  const teclado = !voz.soporta() || !!c.meta.vozTeclado;
+  const teclado = usaTeclado(c);
   const oye = !!e.escuchando;
   return `<section class="voz38${oye ? ' oye' : ''}" aria-labelledby="voz-t">
     <button type="button" class="mic38" data-a="vozIniciar" aria-label="${oye ? 'Dejar de escuchar' : teclado ? 'Dictar con el teclado' : 'Dictar el gasto'}">${icono('micro', 44)}</button>
     ${oye ? `<p class="sm muted" id="voz-t">Escuchando…</p>
       <p class="voz-vivo" id="vozVivo" aria-live="polite">${esc(e.vozTexto || '')}</p>
       <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>`
-    : `<h2 class="voz-h" id="voz-t">${teclado ? 'Dicta o escribe tu gasto' : 'Toca y di tu gasto'}</h2>
-      <p class="sm muted">Monto y en qué. Si quieres: fecha, dólares o quién pagó.</p>
+    : `<h2 class="voz-h" id="voz-t">${teclado ? 'Toca y dicta tu gasto' : 'Toca y di tu gasto'}</h2>
+      <p class="sm muted">${teclado ? 'Se abre el teclado: toca su micrófono, di monto y en qué (y si quieres fecha, dólares o quién pagó) y luego la flecha.' : 'Monto y en qué. Si quieres: fecha, dólares o quién pagó.'}</p>
       <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
       ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
       <div class="voz-esc">
@@ -654,7 +657,7 @@ function vozHtml(c) {
         <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
         <button type="button" class="btn-ic voz-ir" data-a="dictado-leer" aria-label="Interpretar">${icono('adelante', 20)}</button>
       </div>
-      ${teclado && voz.soporta() ? '<button type="button" class="link sm" data-a="vozReintentar">Probar otra vez con el micrófono de la app</button>' : ''}`}
+      ${teclado && voz.soporta() ? '<button type="button" class="link xs voz-re" data-a="vozReintentar">Probar el reconocimiento de voz de la app</button>' : ''}`}
   </section>
   ${oye ? '' : recientesHtml(c)}
   ${oye ? '' : '<button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>'}`;
@@ -1004,7 +1007,7 @@ const pantalla = {
       const e = c.estado;
       if (e.escuchando) { voz.parar(); return; }
       // Sin reconocimiento en la app: el campo con el teclado (el foco debe darse dentro del toque para que iOS lo abra).
-      if (!voz.soporta() || c.meta.vozTeclado) {
+      if (usaTeclado(c)) {
         const el = document.getElementById('dictado');
         if (el) { el.focus(); el.select?.(); }
         return;
@@ -1021,17 +1024,23 @@ const pantalla = {
         error(cod) {
           e.escuchando = false;
           if (!enRegistro()) return;
-          if (voz.BLOQUEO.has(cod) || cod === 'no-inicia' || cod === 'sin-soporte') {
+          if (voz.BLOQUEO.has(cod)) {
             st.setMeta({ vozTeclado: true });
             c.meta.vozTeclado = true;
-            e.vozError = 'El celular no dejó usar el micrófono dentro de la app. Toca el campo de abajo y usa el micrófono del teclado.';
+            e.vozError = cod === 'sin-resultado'
+              ? 'El reconocimiento de voz de la app no devolvió texto. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.'
+              : 'El celular no dejó usar el micrófono dentro de la app. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.';
           } else if (cod === 'no-speech') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
           else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Usa el micrófono del teclado en el campo de abajo.';
           else e.vozError = 'No se pudo escuchar. Usa el micrófono del teclado en el campo de abajo.';
           c.render();
         }
       });
-      if (ok) { e.escuchando = true; c.render(); }
+      if (ok) {
+        e.escuchando = true;
+        addEventListener('hashchange', () => { voz.cancelar(); e.escuchando = false; }, { once: true });
+        c.render();
+      }
     },
     vozParar() { voz.parar(); },
     vozReintentar(c) {
@@ -1041,7 +1050,7 @@ const pantalla = {
       c.render();
     },
     aMano(c) {
-      voz.parar();
+      voz.cancelar();
       Object.assign(c.estado, { paso: 'form', escuchando: false, montado: false });
       c.render();
     },

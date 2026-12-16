@@ -1478,3 +1478,4 @@ main.buscando .filtro-b, main.buscando .seg-estado { display: none; }
 .btn-cam { position: relative; flex: none; width: 56px; height: 52px; border-radius: 26px; background: var(--card); border: 1px solid var(--line); display: grid; place-items: center; color: var(--accent-text); cursor: pointer; }
 .btn-cam input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; }
 .cam-n { position: absolute; top: -4px; right: -4px; min-width: 20px; height: 20px; border-radius: 10px; background: var(--accent); color: var(--accent-ink); font-size: 0.7333rem; font-weight: 700; display: grid; place-items: center; padding: 0 5px; }
+.voz-re { margin-top: 4px; color: var(--muted); }
