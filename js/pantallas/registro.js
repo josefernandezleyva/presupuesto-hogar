@@ -14,6 +14,8 @@ import { puntoCat, pedirAnular } from './comun.js';
 import { premiarMascota } from '../mascota.js';
 import { interpretar } from '../dictado.js';
 import * as voz from '../voz.js';
+import * as grab from '../grabar.js';
+import { llamar } from '../api.js';
 
 const np = (v) => { const x = parseMonto(v); return isNaN(x) ? 0 : Math.min(100, Math.max(0, x)); };
 
@@ -36,7 +38,7 @@ function iniciarNuevo(c) {
     rep: 'hogar', modalidad: 'Unico', nroCuotas: 3, mesInicio: '', montoCuota: '', sinFin: '1', durN: '12', dobles: [],
     diaModo: 'fecha', diaN: '', panel: null,
     // 3.8: un gasto nuevo empieza por la voz, salvo que venga con datos (copiar uno o una categoría elegida).
-    paso: c.query.copia || c.query.cat || c.query.fecha ? 'form' : 'voz', dictado: '', vozTexto: '', vozError: '', escuchando: false, oido: '', dudaCats: null, detAbierto: false
+    paso: c.query.copia || c.query.cat || c.query.fecha ? 'form' : 'voz', dictado: '', vozTexto: '', vozError: '', escuchando: false, transcribiendo: false, oido: '', dudaCats: null, detAbierto: false
   });
   e.mesInicio = mesDe(e.fecha);
   e.pagado = e.fecha > hoy() ? '0' : '1';
@@ -634,38 +636,126 @@ function hojaCategorias(c) {
 //   «form»    el formulario a mano, con fecha, quién pagó, reparto y pago plegados en una línea.
 // Nunca guarda sola: la persona revisa y toca Guardar. La interpretación ocurre en el celular (dictado.js).
 
-/** ¿El botón usa el dictado del teclado? En iPhone con la app instalada, sí de entrada (iOS no devuelve texto ahí). */
-const usaTeclado = (c) => !voz.soporta() || c.meta.vozTeclado === true || (voz.appInstaladaIOS() && c.meta.vozTeclado !== false);
+/**
+ * 3.9 · Cómo capta la voz el botón grande:
+ *   «grabar»  la app graba y tu Apps Script la transcribe (funciona en el iPhone con la app instalada);
+ *   «voz»     reconocimiento del navegador (Android, Safari sin instalar), si la grabación no está disponible;
+ *   «teclado» el micrófono abre el campo para usar el dictado del teclado.
+ * meta.grabarNo guarda por qué se dejó de grabar en este celular (permiso, servidor sin Transcribir.gs…).
+ */
+function modoVoz(c) {
+  if (grab.soporta() && !c.meta.grabarNo) return 'grabar';
+  if (voz.soporta() && c.meta.vozTeclado !== true && !voz.appInstaladaIOS()) return 'voz';
+  return 'teclado';
+}
 
-const EJEMPLOS = ['«8.90 taxi»', '«45 soles Wong ayer»', '«pagó Mayra 120 farmacia»'];
+const EJEMPLOS = ['«8.90 taxi»', '«20 soles taxi de la casa al trabajo»', '«pagó Mayra 120 farmacia ayer»'];
+
+function barrasHtml() {
+  return `<div class="voz-nivel" id="vozNivel" aria-hidden="true">${'<i></i>'.repeat(7)}</div>`;
+}
 
 function vozHtml(c) {
   const e = c.estado;
-  const teclado = usaTeclado(c);
+  const modo = modoVoz(c);
   const oye = !!e.escuchando;
-  return `<section class="voz38${oye ? ' oye' : ''}" aria-labelledby="voz-t">
-    ${teclado && !oye
-      // 3.8.3 · En iPhone el teclado solo se abre de forma fiable con un toque directo sobre el campo:
-      // el micrófono es una etiqueta del campo (no un botón que enfoca por código).
+  const tx = !!e.transcribiendo;
+  if (tx) {
+    return `<section class="voz38 tx" aria-busy="true" aria-labelledby="voz-t">
+      <div class="mic38 espera" aria-hidden="true"><span class="giro"></span></div>
+      <h2 class="voz-h" id="voz-t">Transcribiendo…</h2>
+      <p class="sm muted">Un momento: estamos pasando tu voz a texto.</p>
+    </section>`;
+  }
+  if (oye) {
+    return `<section class="voz38 oye" aria-labelledby="voz-t">
+      <button type="button" class="mic38" data-a="vozParar" aria-label="Terminar">${icono('micro', 44)}</button>
+      ${modo === 'grabar' ? barrasHtml() : ''}
+      <p class="sm muted" id="voz-t">${modo === 'grabar' ? 'Te escucho… se detiene solo cuando termines' : 'Escuchando…'} <span class="num" id="vozTiempo"></span></p>
+      ${modo === 'voz' ? `<p class="voz-vivo" id="vozVivo" aria-live="polite">${esc(e.vozTexto || '')}</p>` : ''}
+      <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>
+      <button type="button" class="link sm" data-a="vozCancelar">Cancelar</button>
+    </section>`;
+  }
+  const teclado = modo === 'teclado';
+  return `<section class="voz38" aria-labelledby="voz-t">
+    ${teclado
+      // En iPhone el teclado solo se abre de forma fiable con un toque directo: el micrófono es una etiqueta del campo.
       ? `<label class="mic38" for="dictado" aria-label="Dictar con el teclado">${icono('micro', 44)}</label>`
-      : `<button type="button" class="mic38" data-a="vozIniciar" aria-label="${oye ? 'Dejar de escuchar' : 'Dictar el gasto'}">${icono('micro', 44)}</button>`}
-    ${oye ? `<p class="sm muted" id="voz-t">Escuchando…</p>
-      <p class="voz-vivo" id="vozVivo" aria-live="polite">${esc(e.vozTexto || '')}</p>
-      <button type="button" class="btn pri wide" data-a="vozParar">Listo</button>`
-    : `<h2 class="voz-h" id="voz-t">${teclado ? 'Toca y dicta tu gasto' : 'Toca y di tu gasto'}</h2>
-      <p class="sm muted">${teclado ? 'Se abre el teclado: toca su micrófono, di monto y en qué (y si quieres fecha, dólares o quién pagó) y luego la flecha.' : 'Monto y en qué. Si quieres: fecha, dólares o quién pagó.'}</p>
-      ${teclado ? '<p class="xs muted voz-ayuda">¿No ves el micrófono en el teclado? Actívalo en Ajustes › General › Teclado › Dictado. El iPhone no pide permiso: el dictado es del teclado.</p>' : ''}
-      <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
-      ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
-      <div class="voz-esc">
-        <label class="sr" for="dictado">Escribe o dicta el gasto</label>
-        <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
-        <button type="button" class="btn-ic voz-ir" data-a="dictado-leer" aria-label="Interpretar">${icono('adelante', 20)}</button>
-      </div>
-      ${teclado && voz.soporta() ? '<button type="button" class="link xs voz-re" data-a="vozReintentar">Probar el reconocimiento de voz de la app</button>' : ''}`}
+      : `<button type="button" class="mic38" data-a="vozIniciar" aria-label="Grabar el gasto">${icono('micro', 44)}</button>`}
+    <h2 class="voz-h" id="voz-t">${teclado ? 'Toca y dicta tu gasto' : 'Toca y di tu gasto'}</h2>
+    <p class="sm muted">${teclado ? 'Se abre el teclado: toca su micrófono, di monto y en qué, y luego la flecha.' : 'Monto, en qué y para qué. Si quieres: fecha, dólares o quién pagó.'}</p>
+    ${teclado ? '<p class="xs muted voz-ayuda">¿No ves el micrófono en el teclado? Actívalo en Ajustes › General › Teclado › Dictado.</p>' : ''}
+    <div class="voz-ej" aria-hidden="true">${EJEMPLOS.map((x) => `<span>${x}</span>`).join('')}</div>
+    ${e.vozError ? `<p class="sm voz-err" role="alert">${esc(e.vozError)}</p>` : ''}
+    <div class="voz-esc">
+      <label class="sr" for="dictado">Escribe o dicta el gasto</label>
+      <input id="dictado" class="input" data-f="dictado" data-keep autocomplete="off" autocapitalize="sentences" enterkeyhint="go" placeholder="${teclado ? 'Toca aquí y dicta' : 'o escríbelo aquí…'}" value="${esc(e.dictado || '')}">
+      <button type="button" class="btn-ic voz-ir" data-a="dictado-leer" aria-label="Interpretar">${icono('adelante', 20)}</button>
+    </div>
+    ${(grab.soporta() && c.meta.grabarNo) || (!grab.soporta() && voz.soporta() && c.meta.vozTeclado === true) ? `<button type="button" class="link xs voz-re" data-a="vozReintentar">${grab.soporta() ? 'Probar otra vez la grabación de la app' : 'Probar otra vez el micrófono de la app'}</button>` : ''}
   </section>
-  ${oye ? '' : recientesHtml(c)}
-  ${oye ? '' : '<button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>'}`;
+  ${recientesHtml(c)}
+  <button type="button" class="link a-mano" data-a="aMano">Registrar a mano</button>`;
+}
+
+const MSJ_GRABAR = {
+  permiso: 'No hay permiso para el micrófono. Actívalo en Ajustes › Safari (o en la app) › Micrófono, o usa el dictado del teclado.',
+  'sin-voz': 'No escuché nada. Toca el micrófono y habla cerca del celular.',
+  'sin-soporte': 'Este celular no permite grabar dentro de la app. Usa el dictado del teclado.',
+  fallo: 'No se pudo grabar. Usa el dictado del teclado.',
+  accion_desconocida: 'Tu hoja todavía no tiene instalada la transcripción (archivo Transcribir.gs). Mientras tanto, usa el dictado del teclado.',
+  sin_clave: 'Falta la clave de Gemini en el Apps Script (propiedad GEMINI_API_KEY). Mientras tanto, usa el dictado del teclado.',
+  clave_invalida: 'La clave de Gemini no es válida. Revísala en las propiedades del Apps Script.',
+  limite_diario: 'Se alcanzó el límite de dictados de hoy. Usa el dictado del teclado.',
+  limite_gemini: 'Gemini está saturado en este momento. Intenta en un minuto o usa el teclado.',
+  audio_largo: 'La grabación fue muy larga. Di solo el gasto (hasta 30 segundos).',
+  vacio: 'No entendí la grabación. Intenta de nuevo, más cerca del celular.',
+  sin_conexion: 'Sin conexión: la transcripción necesita internet. Usa el dictado del teclado.',
+  tiempo_agotado: 'La transcripción tardó demasiado. Intenta de nuevo o usa el teclado.'
+};
+// Errores que desactivan la grabación en este celular hasta que la persona pida probar otra vez.
+const APAGA_GRABAR = new Set(['permiso', 'sin-soporte', 'accion_desconocida', 'sin_clave', 'clave_invalida']);
+
+function iniciarGrabacion(c) {
+  const e = c.estado;
+  e.vozError = '';
+  const enRegistro = () => /^#\/nuevo/.test(location.hash) && c.estado === e;
+  const fallo = (cod) => {
+    e.escuchando = false; e.transcribiendo = false;
+    if (!enRegistro()) return;
+    if (APAGA_GRABAR.has(cod)) { st.setMeta({ grabarNo: cod }); c.meta.grabarNo = cod; }
+    e.vozError = MSJ_GRABAR[cod] || MSJ_GRABAR.fallo;
+    c.render();
+  };
+  const ok = grab.grabar({
+    nivel(v) {
+      const bs = document.querySelectorAll('#vozNivel i');
+      bs.forEach((b, i) => { const f = [0.5, 0.75, 0.9, 1, 0.9, 0.75, 0.5][i]; b.style.transform = `scaleY(${Math.max(0.12, Math.min(1, v * f * (0.85 + Math.random() * 0.3)))})`; });
+    },
+    tiempo(ms) { const el = document.getElementById('vozTiempo'); if (el) el.textContent = `0:${String(Math.floor(ms / 1000)).padStart(2, '0')}`; },
+    async fin({ wav }) {
+      e.escuchando = false;
+      if (!enRegistro()) return;
+      e.transcribiendo = true;
+      c.render();
+      let r;
+      try { r = await llamar(st.getMeta(), { action: 'transcribir', mime: 'audio/wav', data: wav }); } catch (err) { fallo(String(err.message || err)); return; }
+      if (!enRegistro()) return;
+      if (!r || !r.ok) { fallo(r?.error || 'fallo'); return; }
+      const texto = String(r.texto || '').trim();
+      if (!texto) { fallo('vacio'); return; }
+      e.transcribiendo = false;
+      e.dictado = texto;
+      interpretarDictado(c, texto);
+    },
+    error: fallo
+  });
+  if (ok) {
+    e.escuchando = true;
+    addEventListener('hashchange', () => { grab.cancelar(); e.escuchando = false; }, { once: true });
+    c.render();
+  }
 }
 
 function opcionesDictado(c) {
@@ -1012,11 +1102,16 @@ const pantalla = {
     },
     vozIniciar(c) {
       const e = c.estado;
-      if (e.escuchando) { voz.parar(); return; }
-      // Sin reconocimiento en la app: el campo con el teclado (el foco debe darse dentro del toque para que iOS lo abra).
-      if (usaTeclado(c)) {
+      const modo = modoVoz(c);
+      if (e.escuchando) { modo === 'grabar' ? grab.parar() : voz.parar(); return; }
+      if (modo === 'teclado') {
         const el = document.getElementById('dictado');
         if (el) { el.focus(); el.select?.(); }
+        return;
+      }
+      if (modo === 'grabar') {
+        if (!c.meta.demo && navigator.onLine === false) { e.vozError = MSJ_GRABAR.sin_conexion; c.render(); return; }
+        iniciarGrabacion(c);
         return;
       }
       e.vozTexto = ''; e.vozError = '';
@@ -1031,15 +1126,8 @@ const pantalla = {
         error(cod) {
           e.escuchando = false;
           if (!enRegistro()) return;
-          if (voz.BLOQUEO.has(cod)) {
-            st.setMeta({ vozTeclado: true });
-            c.meta.vozTeclado = true;
-            e.vozError = cod === 'sin-resultado'
-              ? 'El reconocimiento de voz de la app no devolvió texto. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.'
-              : 'El celular no dejó usar el micrófono dentro de la app. Desde ahora el micrófono usa el dictado del teclado: tócalo de nuevo.';
-          } else if (cod === 'no-speech') e.vozError = 'No escuché nada. Toca el micrófono y habla cerca del celular.';
-          else if (cod === 'network') e.vozError = 'Sin conexión para reconocer la voz. Usa el micrófono del teclado en el campo de abajo.';
-          else e.vozError = 'No se pudo escuchar. Usa el micrófono del teclado en el campo de abajo.';
+          if (voz.BLOQUEO.has(cod)) { st.setMeta({ vozTeclado: true }); c.meta.vozTeclado = true; }
+          e.vozError = cod === 'no-speech' ? 'No escuché nada. Toca el micrófono y habla cerca del celular.' : 'El reconocimiento de voz no funcionó aquí. Usa el dictado del teclado en el campo de abajo.';
           c.render();
         }
       });
@@ -1049,15 +1137,20 @@ const pantalla = {
         c.render();
       }
     },
-    vozParar() { voz.parar(); },
+    vozParar(c) { modoVoz(c) === 'grabar' ? grab.parar() : voz.parar(); },
+    vozCancelar(c) {
+      grab.cancelar(); voz.cancelar();
+      Object.assign(c.estado, { escuchando: false, transcribiendo: false, vozError: '' });
+      c.render();
+    },
     vozReintentar(c) {
-      st.setMeta({ vozTeclado: false });
-      c.meta.vozTeclado = false;
+      st.setMeta({ grabarNo: '', vozTeclado: false });
+      c.meta.grabarNo = ''; c.meta.vozTeclado = false;
       c.estado.vozError = '';
       c.render();
     },
     aMano(c) {
-      voz.cancelar();
+      voz.cancelar(); grab.cancelar();
       Object.assign(c.estado, { paso: 'form', escuchando: false, montado: false });
       c.render();
     },

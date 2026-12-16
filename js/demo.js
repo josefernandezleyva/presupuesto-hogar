@@ -20,6 +20,13 @@ export async function manejarDemo(req) {
     const ev = await idb.leer('demo', req.id);
     return ev ? { ok: true, ...ev } : { ok: false, error: 'evidencia_no_existe' };
   }
+  if (req.action === 'transcribir') {
+    // Demo: no hay Apps Script; devuelve una frase de ejemplo (o la que fije una prueba).
+    await new Promise((r) => setTimeout(r, 500));
+    globalThis.__demoUltimoAudio = req.data;
+    if (globalThis.__demoTranscripcionError) return { ok: false, error: globalThis.__demoTranscripcionError };
+    return { ok: true, texto: globalThis.__demoTranscripcion || '20 soles por taxi de la casa al trabajo' };
+  }
   const srv = leer();
   const rec = () => ({ activos: true, ultimo: '', silencio: srv.silencio || [] });
   if (req.action === 'ping') return { ok: true, schema: 4, serverTime: Date.now(), recordatorios: rec() };

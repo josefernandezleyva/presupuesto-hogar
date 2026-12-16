@@ -1481,3 +1481,12 @@ label.mic38 { -webkit-tap-highlight-color: transparent; }
 .voz-re { margin-top: 4px; color: var(--muted); }
 .res-desc { display: grid; gap: 6px; margin-top: 2px; }
 .res-desc .lbl { margin: 0; }
+
+/* 3.9 · Grabación */
+.voz-nivel { display: flex; align-items: center; justify-content: center; gap: 5px; height: 44px; margin: 2px 0 4px; }
+.voz-nivel i { display: block; width: 6px; height: 100%; border-radius: 3px; background: var(--bad); transform: scaleY(.12); transition: transform 90ms linear; }
+@media (prefers-reduced-motion: reduce) { .voz-nivel i { transition: none; } }
+.voz38.tx .mic38.espera { background: var(--accent-soft); box-shadow: none; }
+.giro { width: 40px; height: 40px; border-radius: 50%; border: 4px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: giro38 .9s linear infinite; }
+@keyframes giro38 { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .giro { animation-duration: 2.5s; } }
