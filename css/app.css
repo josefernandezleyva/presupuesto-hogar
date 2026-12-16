@@ -1419,3 +1419,13 @@ main.buscando .filtro-b, main.buscando .seg-estado { display: none; }
 .visor-acc { display: flex; gap: 10px; }
 .visor-acc button { flex: 1; min-height: 46px; border-radius: 23px; border: 1px solid #ffffff44; background: transparent; color: #fff; font-weight: 600; font-size: 14px; }
 .visor-acc button.bad { color: #ff9a8f; border-color: #ff9a8f66; }
+
+/* 3.6.2 · Inicio: gasto frente al plan cuando se supera, y gastos fijos */
+.sobre-plan { display: flex; align-items: center; gap: 6px; margin: 4px 0 2px; font-size: 0.9333rem; font-weight: 600; }
+.sobre-plan .ic { flex: none; }
+.fijos-plan { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0 2px; font-size: 0.9333rem; color: var(--soft-ink); }
+.fijos-plan > span:first-child { white-space: nowrap; }
+.fijos-plan > span:last-child { text-align: right; }
+.fijos-plan small { font-size: 0.8667rem; font-weight: 600; }
+.fijos-plan b { font-weight: 700; }
+.fijos-plan.bad-t { color: var(--bad-ink); }

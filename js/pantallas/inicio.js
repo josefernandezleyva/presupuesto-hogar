@@ -37,6 +37,7 @@ export default {
     const pG = conTope ? r.gastado / r.presupuesto * 100 : 0, pC = conTope ? r.comprometido / r.presupuesto * 100 : 0;
     const estado = r.excedePresupuesto ? 'bad' : pG + pC >= L.umbral(S) ? 'warn' : 'ok';
     const dia = L.disponiblePorDia(S, mes, hoy());
+    const fijos = L.fijosVsPlan(S, mes);
     const filas = L.saldosMes(S, mes);
     const mia = filas.find((f) => f.persona_id === yo?.id);
     const trans = L.transferencias(filas);
@@ -79,11 +80,13 @@ export default {
         <a class="row" href="#/nuevo">${placa('super', '#B4532A', 34)}<span class="row-m"><span class="row-t">Registrar el primer gasto</span><span class="row-s">Toma menos de 10 segundos</span></span>${icono('adelante', 18)}</a>
       </section>`
       : `<section class="card hero">
-        <div class="lbl">${conTope ? `Te queda para ${esc(nombreMes(mes, { anio: false }).toLowerCase())}` : 'Gastado este mes'}</div>
-        <div class="hero-n"><span class="big num${conTope && r.disponible < 0 ? ' bad-t' : ''}">${conTope ? (r.disponible < 0 ? '−' + dinero0(-r.disponible) : dinero0(r.disponible)) : dinero0(r.gastado)}</span>
-          ${conTope ? `<span class="muted sm">de ${dinero0(r.presupuesto)}</span>` : '<a href="#/presupuesto" class="link sm">Definir presupuesto</a>'}</div>
+        <div class="lbl">${!conTope ? 'Gastado este mes' : r.excedePresupuesto ? `Llevas en ${esc(nombreMes(mes, { anio: false }).toLowerCase())}` : `Te queda para ${esc(nombreMes(mes, { anio: false }).toLowerCase())}`}</div>
+        <div class="hero-n"><span class="big num${r.excedePresupuesto ? ' bad-t' : ''}">${!conTope ? dinero0(r.gastado) : r.excedePresupuesto ? dinero0(usado) : dinero0(r.disponible)}</span>
+          ${conTope ? `<span class="muted sm">${r.excedePresupuesto ? 'del plan de ' : 'de '}${dinero0(r.presupuesto)}</span>` : '<a href="#/presupuesto" class="link sm">Definir presupuesto</a>'}</div>
+        ${conTope && r.excedePresupuesto ? `<div class="sobre-plan bad-t">${icono('alerta', 16)}<span><b class="num">${dinero0(usado - r.presupuesto)}</b> sobre el plan</span></div>` : ''}
         ${conTope ? `<div class="track dos ${estado}" role="img" aria-label="Gastado ${Math.round(pG)} %, por pagar ${Math.round(pC2)} %"><span class="g" style="width:${Math.min(100, pG)}%"></span><span class="c" style="width:${pC2}%"></span></div>
         <div class="leyenda sm"><span><i class="g"></i>Gastado este mes ${dinero0(r.gastado)}</span><span><i class="c"></i>Por pagar ${dinero0(r.comprometido)}</span></div>
+        ${conTope && fijos.plan > 0 ? `<div class="fijos-plan${fijos.excede ? ' bad-t' : ''}"><span>Gastos fijos</span><span class="num"><b>${dinero0(fijos.usado)}</b> de ${dinero0(fijos.plan)}${fijos.excede ? '' : ' del plan'}${fijos.excede ? `<br><small>${dinero0(fijos.sobre)} sobre el plan</small>` : ''}</span></div>` : ''}
         ${dia ? `<div class="por-dia">${svg('porDia', 20)}<span>Puedes gastar <b class="num">${dinero0(dia.porDia)}</b> por día</span><span class="muted">${dia.dias} ${dia.dias === 1 ? 'día' : 'días'}</span></div>` : ''}
         <div class="hero-pie"><a href="#/ingresos"><div class="lbl">Ingreso</div><div class="val num">${r.ingreso > 0 ? dinero0(r.ingreso) : 'Registrar'}</div></a><a href="#/analisis" class="right"><div class="lbl">Uso del presupuesto</div><div class="val num">${esc(pct(pG + pC))}</div></a></div>` : ''}
       </section>`;

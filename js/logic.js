@@ -360,6 +360,15 @@ export function resumenMes(S, mes, pid = null) {
   });
 }
 
+/** 3.6.2 · Gastos fijos del mes frente a lo planificado (tope de las categorías de tipo Fijo). Gasto + por pagar. */
+export function fijosVsPlan(S, mes, pid = null) {
+  const r = resumenMes(S, mes, pid);
+  let plan = 0, usado = 0;
+  r.porCategoria.forEach((f) => { if (f.cat.tipo === 'Fijo') { plan += f.tope; usado += f.usado; } });
+  plan = r2(plan); usado = r2(usado);
+  return { plan, usado, sobre: usado > plan + 0.004 ? r2(usado - plan) : 0, excede: plan > 0 && usado > plan + 0.004 };
+}
+
 /* --------------------------------------------------- Saldos y arrastre --- */
 
 function primerMes(S) {
