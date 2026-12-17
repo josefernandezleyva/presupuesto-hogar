@@ -45,7 +45,7 @@ export default {
     const nov = L.novedades(S, yo?.id, { visto, max: 3 });
     const sinVer = L.novedadesSinVer(S, yo?.id, visto);
     const prox = mes === mesActual() ? L.proximos(S, hoy(), { dias: 31 }).slice(0, 4) : [];
-    const orden = { excede: 0, aviso: 1, ok: 2, sin_tope: 3 };
+    const orden = { excede: 0, cerca: 1, aviso: 2, ok: 3, sin_tope: 4 };
     const cats = r.porCategoria.filter((f) => f.usado > 0 || f.tope > 0).sort((a, b) => orden[a.estado] - orden[b.estado] || b.usado - a.usado);
     const visibles = c.estado.todas ? cats : cats.slice(0, 5);
     // 3.5 · Ritmo por categoría (P8), este mes frente al promedio (P18) y fondo de emergencia (P14).
@@ -64,9 +64,12 @@ export default {
     const vacioMes = mes === mesActual() && !L.gastosMes(S, mes).length;
     const pC2 = Math.min(100 - Math.min(100, pG), pC);
     const novNuevas = nov.filter((n) => n.nueva).slice(0, 2);
-    const excedidas = cats.filter((f) => f.estado === 'excede').slice(0, 2);
+    // 3.10 · Alertas en tres niveles: pasado el 100 % y, si está activo, el 90 % («casi en el tope»).
+    const al = L.alertas(S);
+    const excedidas = al.on100 ? cats.filter((f) => f.estado === 'excede').slice(0, 2) : [];
+    const casi = cats.filter((f) => f.estado === 'cerca').sort((a, b) => b.pct - a.pct).slice(0, 2);
     const rapidas = (rit?.alertas || []).slice(0, 2);
-    const nPend = prox.length + novNuevas.length + excedidas.length + rapidas.length;
+    const nPend = prox.length + novNuevas.length + excedidas.length + casi.length + rapidas.length;
     const hero = vacioMes ? `<section class="card hero vacio-mes">
         ${placa('mesNuevo', 'var(--accent)', 60)}
         <h2 class="h2">${esc(nombreMes(mes, { anio: false }))} empieza en cero</h2>
@@ -112,6 +115,7 @@ export default {
         }).join('')}
         ${novNuevas.map((n) => itemNovedad(S, n)).join('')}
         ${rapidas.map(filaRitmo).join('')}
+        ${casi.map((f) => `<a class="row" href="#/analisis">${placa('aviso', '#B7791F', 36)}<span class="row-m"><span class="row-t">${esc(f.cat.nombre)} va en ${esc(pct(f.pct))}</span><span class="row-s">Quedan ${dinero0(Math.max(0, f.tope - f.usado))} de ${dinero0(f.tope)}</span></span>${icono('adelante', 18)}</a>`).join('')}
         ${excedidas.map((f) => `<a class="row" href="#/analisis">${placa('excedido', '#B3362A', 36)}<span class="row-m"><span class="row-t">${esc(f.cat.nombre)} superó su tope</span><span class="row-s">${dinero0(f.usado)} de ${dinero0(f.tope)}</span></span>${icono('adelante', 18)}</a>`).join('')}
         ${sinVer > novNuevas.length ? `<a class="row" href="#/novedades">${placa('campana', '#2F5D8A', 36)}<span class="row-m"><span class="row-t">Ver las ${sinVer} novedades</span><span class="row-s">Gastos que registró la otra persona</span></span>${icono('adelante', 18)}</a>` : ''}
       </section>` : ''}
@@ -144,7 +148,7 @@ export default {
         ${frasesSubidas(comp)}
         ${visibles.map((f) => `
           <a class="catrow" href="#/gastos?cat=${esc(f.cat.id)}">
-            <div class="split sm"><span>${puntoCat(f.cat)} ${esc(f.cat.nombre)}${f.tope > 0 ? ` <span class="${f.estado === 'excede' ? 'bad-t b' : f.estado === 'aviso' ? 'warn-t' : 'muted'} xs">${f.estado === 'excede' ? '▲ ' : ''}${esc(pct(f.pct))}</span>` : ''}</span>
+            <div class="split sm"><span>${puntoCat(f.cat)} ${esc(f.cat.nombre)}${f.tope > 0 ? ` <span class="${f.estado === 'excede' ? 'bad-t b' : f.estado === 'aviso' || f.estado === 'cerca' ? 'warn-t' : 'muted'} xs">${f.estado === 'excede' ? '▲ ' : ''}${esc(pct(f.pct))}</span>` : ''}</span>
             <span class="muted num">${dinero0(f.usado)}${f.tope > 0 ? ' de ' + dinero0(f.tope) : ''}</span></div>
             ${f.tope > 0 ? barra(f.pct, f.estado, marcaHoy(rit)) : ''}
           </a>`).join('')}

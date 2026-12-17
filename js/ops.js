@@ -841,3 +841,91 @@ export function reabrirMes(mes) {
   if (!L.esAdmin(S(), quien())) falla('Solo el administrador puede reabrir el mes.');
   st.guardarUno('Cierres', { id: `C_${mes}`, mes, estado: 'Abierto', cerrado_por: '', cerrado_en: '' });
 }
+
+/* ------------------------------------------------ 3.10 · Presupuesto por bloques --- */
+
+/** Alertas en tres niveles. Se guarda también «umbral_alerta» (= primer nivel) para celulares con una versión anterior. */
+export function guardarAlertas({ n1, n2, on1, on2, on100 }) {
+  n1 = Math.round(num(n1)); n2 = Math.round(num(n2));
+  if (!(n1 >= 1 && n1 <= 99)) falla('El primer aviso debe estar entre 1 % y 99 %.');
+  if (!(n2 >= 1 && n2 <= 99)) falla('El segundo aviso debe estar entre 1 % y 99 %.');
+  if (n2 <= n1) falla('El segundo aviso debe ser mayor que el primero.');
+  setConfig('alertas', JSON.stringify({ n1, n2, on1: !!on1, on2: !!on2, on100: !!on100 }));
+  setConfig('umbral_alerta', n1);
+}
+
+/** Corrige la naturaleza de una categoría (Necesidad / Deseo / Ahorro). Solo cambia ese campo. */
+export function corregirNaturaleza(catId, naturaleza) {
+  if (!st.fila('Categorias', catId)) falla('No encontré la categoría.');
+  st.guardar([['Categorias', { id: catId, naturaleza }]]);
+}
+
+/**
+ * Corrige la categoría o el tipo de un pago programado. Cambia el plan y sus pagos POR PAGAR desde este mes en
+ * meses abiertos; lo ya pagado y los meses cerrados no se tocan.
+ */
+export function corregirPlan(planId, { categoria_id, tipo } = {}) {
+  const s = S();
+  const plan = st.fila('Planes', planId);
+  if (!plan) falla('No encontré el pago programado.');
+  const cambio = { id: plan.id };
+  if (categoria_id) { if (!L.categoria(s, categoria_id)) falla('No encontré la categoría.'); cambio.categoria_id = categoria_id; }
+  if (tipo) cambio.tipo = tipo === 'Fijo' ? 'Fijo' : 'Variable';
+  const cambios = [['Planes', cambio]];
+  const desde = mesActual();
+  (L.idx(s).gastosPorPlan.get(plan.id) || [])
+    .filter((g) => g.estado === ESTADO.PROG && g.mes >= desde && !L.mesCerrado(s, g.mes))
+    .forEach((g) => cambios.push(['Gastos', { id: g.id, ...(cambio.categoria_id ? { categoria_id: cambio.categoria_id } : {}), ...(cambio.tipo ? { tipo: cambio.tipo } : {}) }]));
+  st.guardar(cambios);
+  return cambios.length - 1;
+}
+
+/** «Dejar así» en la revisión de clasificaciones: no se vuelve a proponer. */
+export function descartarRevision(k) {
+  let l = [];
+  try { l = JSON.parse(L.config(S(), 'revision_descartadas', '[]')) || []; } catch { l = []; }
+  if (!l.includes(k)) l.push(k);
+  setConfig('revision_descartadas', JSON.stringify(l.slice(-200)));
+}
+
+/** Crea o actualiza un evento (viaje, temporada). Vive en Config con la clave «evento:<id>». */
+export function guardarEvento(ev) {
+  const nombre = String(ev.nombre || '').trim();
+  if (!nombre) falla('Escribe el nombre del evento.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ev.desde || '') || !/^\d{4}-\d{2}-\d{2}$/.test(ev.hasta || '')) falla('Elige las fechas de inicio y fin.');
+  if (ev.hasta < ev.desde) falla('La fecha de fin no puede ser anterior a la de inicio.');
+  const total = r2(num(ev.total));
+  if (!(total > 0)) falla('Escribe el presupuesto total del evento.');
+  if (L.mesesEvento(ev).length > 24) falla('Un evento puede durar hasta 24 meses.');
+  const id = ev.id || uuid();
+  const prev = L.evento(S(), id);
+  let reparto = null;
+  if (ev.reparto) {
+    const meses = L.mesesEvento(ev);
+    reparto = Object.fromEntries(meses.map((m) => [m, r2(num(ev.reparto[m]))]));
+    const suma = r2(Object.values(reparto).reduce((a, b) => a + b, 0));
+    if (Math.abs(suma - total) > 0.01) falla(`El reparto por mes suma ${suma.toFixed(2)} y el total es ${total.toFixed(2)}. Ajusta los montos o usa «Repartir automático».`);
+  }
+  const fila = { id, nombre: nombre.slice(0, 60), desde: ev.desde, hasta: ev.hasta, total, cats: (ev.cats || []).slice(0, 30), reparto, gastos: prev?.gastos || ev.gastos || [] };
+  setConfig(`evento:${id}`, JSON.stringify(fila));
+  return id;
+}
+export function borrarEvento(id) {
+  const ev = L.evento(S(), id);
+  if (!ev) falla('No encontré el evento.');
+  setConfig(`evento:${id}`, JSON.stringify({ id, borrado: true }));
+}
+/**
+ * Marca (o desmarca) gastos en un evento. Un gasto pertenece a un solo evento: al marcarlo se quita de cualquier otro.
+ * `ids` puede incluir todas las cuotas de un plan.
+ */
+export function marcarEnEvento(ids, evId) {
+  const s = S();
+  const lista = Array.isArray(ids) ? ids : [ids];
+  L.eventos(s).forEach((ev) => {
+    const antes = ev.gastos || [];
+    let g = antes.filter((x) => !lista.includes(x));
+    if (ev.id === evId) g = [...g, ...lista];
+    if (g.length !== antes.length || ev.id === evId) setConfig(`evento:${ev.id}`, JSON.stringify({ ...ev, gastos: [...new Set(g)].slice(-1000) }));
+  });
+}

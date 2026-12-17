@@ -31,6 +31,7 @@ function fechaEnMes(m, fechaBase) {
 function iniciarNuevo(c) {
   const e = c.estado;
   Object.assign(e, {
+    evento: '', eventoOrig: '',
     monto: '', moneda: 'PEN', tc: '', tcManual: false, falta: null, dupOk: false,
     categoria_id: c.query.cat || '', pagado_por: c.meta.personaId,
     // 2.1: un gasto nuevo siempre empieza con la fecha de hoy (aunque se esté mirando otro mes); se cambia en «Fecha».
@@ -53,6 +54,9 @@ function iniciarNuevo(c) {
 function iniciarEdicion(c, g) {
   const e = c.estado;
   const S = c.S;
+  // 3.10 · Evento al que pertenece (si fue marcado).
+  e.evento = L.eventoDeGasto(S, g.id)?.id || '';
+  e.eventoOrig = e.evento;
   const plan = g.plan_id ? st.fila('Planes', g.plan_id) : null;
   // Gastos anteriores a la 1.5 pueden no tener descripción: se propone la del plan o el nombre de la categoría.
   const notaGuardada = String(g.nota || '').trim();
@@ -211,10 +215,22 @@ function usoCatHtml(c) {
   const mes = e.modalidad === 'Cuotas' && !e.planOrig ? (e.mesInicio || mesDe(e.fecha)) : mesDe(e.fecha);
   if (e.moneda === 'USD' && !tcVigente(c)) return '';
   const soles = solesDelMes(c);
+  // 3.10 · Si va a un evento, cuenta contra el evento y no contra el tope de la categoría.
+  const ev = e.evento ? L.evento(S, e.evento) : null;
+  if (ev) {
+    const ue = L.usoEvento(S, ev);
+    const antes = r2(ue.usado - (e.id && (ev.gastos || []).includes(e.id) ? num(st.fila('Gastos', e.id)?.monto_soles) : 0));
+    const con = r2(antes + soles);
+    return con > num(ev.total) + 0.004
+      ? alerta('bad', `Superas el presupuesto de ${ev.nombre}`, `Con este gasto: ${fmt(con)} de ${fmt0(ev.total)}. Puedes guardar igual.`)
+      : `<p class="muted xs">${esc(ev.nombre)}: ${esc(fmt0(con))} de ${esc(fmt0(ev.total))} con este gasto. No cuenta en el tope de ${esc(cat.nombre)}.</p>`;
+  }
   const u = L.usoCategoria(S, mes, e.categoria_id, { extra: soles, excluirId: e.id || null });
   if (!(u.tope > 0)) return '';
   const antes = r2(u.usado - soles);
-  if (u.estado === 'excede') return alerta('bad', `Superas el tope de ${cat.nombre}`, `Llevas ${fmt0(antes)} de ${fmt0(u.tope)}. Con este gasto serían ${fmt(u.usado)}, ${fmt(u.usado - u.tope)} de más. Puedes guardar igual.`);
+  const al = L.alertas(S);
+  if (u.estado === 'excede' && al.on100) return alerta('bad', `Superas el tope de ${cat.nombre}`, `Llevas ${fmt0(antes)} de ${fmt0(u.tope)}. Con este gasto serían ${fmt(u.usado)}, ${fmt(u.usado - u.tope)} de más. Puedes guardar igual.`);
+  if (u.estado === 'cerca' && soles > 0) return alerta('warn', `Casi en el tope de ${cat.nombre}`, `Con este gasto: ${fmt(u.usado)} de ${fmt0(u.tope)} (${pct(u.pct)}). Quedarían ${fmt(Math.max(0, u.tope - u.usado))}.`);
   if (u.estado === 'aviso' && soles > 0) return alerta('warn', `Cerca del tope de ${cat.nombre}`, `Con este gasto: ${fmt(u.usado)} de ${fmt0(u.tope)} (${pct(u.pct)}).`);
   return `<p class="muted xs">${esc(cat.nombre)}: ${esc(fmt0(u.usado))} de ${esc(fmt0(u.tope))} este mes (${esc(pct(u.pct))}).</p>`;
 }
@@ -823,6 +839,19 @@ function interpretarDictado(c, texto) {
   c.anunciar?.(`Entendí ${parseMonto(e.monto) > 0 ? fmt(parseMonto(e.monto), { moneda: e.moneda }) : 'el gasto'}. Revisa y toca Guardar.`);
 }
 
+/** 3.10 · Eventos que se pueden elegir para este gasto (los que incluyen su fecha, más el ya marcado). */
+function eventosDisponibles(c) {
+  const e = c.estado;
+  const l = L.eventosEnFecha(c.S, e.fecha);
+  const actual = e.evento ? L.evento(c.S, e.evento) : null;
+  if (actual && !l.some((x) => x.id === actual.id)) l.push(actual);
+  return l;
+}
+function etiquetaEvento(c) {
+  const ev = c.estado.evento ? L.evento(c.S, c.estado.evento) : null;
+  return ev ? `Evento: ${ev.nombre}` : '¿Del evento?';
+}
+
 /** Etiqueta tocable del resumen. */
 function tag(attrs, html, extra = '') {
   return `<button type="button" class="tag38${extra ? ' ' + extra : ''}" ${attrs}>${html}</button>`;
@@ -872,6 +901,7 @@ function resumenHtml(c) {
       ${ps.length > 1 ? tag('data-a="panel" data-k="reparto" aria-haspopup="dialog" aria-label="Reparto: ' + esc(etiquetaReparto(c)) + '. Toca para cambiar"', `<span id="pillRep">${esc(etiquetaReparto(c))}</span>`) : ''}
       ${tag(`data-a="alternarPagado" aria-pressed="${e.pagado === '1'}" aria-label="${e.pagado === '1' ? 'Pagado' : 'Por pagar'}. Toca para cambiar"`, e.pagado === '1' ? 'Pagado' : 'Por pagar', e.pagado === '1' ? '' : 'duda')}
       ${e.modalidad !== 'Unico' ? tag('data-a="panel" data-k="modo" aria-haspopup="dialog"', esc(modoTexto(c, null, null)), 'ok') : ''}
+      ${eventosDisponibles(c).length ? tag(`data-a="evento-cambiar" aria-pressed="${!!e.evento}"`, esc(etiquetaEvento(c)), e.evento ? 'ev' : '') : ''}
     </div>
     ${duda && duda.length ? `<div class="res-duda" role="group" aria-label="Elige la categoría"><span class="sm">${e.dudaCats?.length ? '¿En qué categoría?' : 'Elige la categoría:'}</span>
       <div class="res-op">${duda.map((x) => `<button type="button" class="chip" data-a="dictadoCat" data-v="${esc(x.id)}">${puntoCat(x)} ${esc(x.nombre)}${x.grupo && x.grupo !== x.nombre ? ` <span class="muted">· ${esc(x.grupo)}</span>` : ''}</button>`).join('')}<button type="button" class="chip" data-a="listaCat">Otra…</button></div></div>` : ''}
@@ -979,6 +1009,7 @@ const pantalla = {
           `${avatar(pagador, 24)} ${esc(nombreCorto)}${ps.length === 2 && !bloqueado ? ` <span class="f31-cambio">${icono('cambiar', 14)}</span>` : ''}`, 'fila-pago') : ''}
         ${ps.length > 1 ? fila('Reparto', 'data-a="panel" data-k="reparto" aria-haspopup="dialog"', `<span id="pillRep">${esc(etiquetaReparto(c))}</span>`) : ''}
         ${ps.length > 1 ? `<div id="repRes" class="f31-sub">${repResumenHtml(c)}</div>` : ''}
+        ${eventosDisponibles(c).length ? fila('Evento', 'data-a="evento-cambiar"', esc(e.evento ? L.evento(S, e.evento)?.nombre || '' : 'No es de un evento')) : ''}
         ${fila('Se paga', 'data-a="panel" data-k="modo" aria-haspopup="dialog"', `${esc(modoTexto(c, g, plan))}${e.dobles.length ? ' <span class="badge soft">×2</span>' : ''}`)}
         ${!anulado ? `<div class="f31 pago-card${e.pagado === '1' ? ' pagado' : ' por-pagar'}">
           <span class="f31-k" id="pago-t">¿Ya se pagó?</span>${segmentado('pagado', [{ v: '1', l: 'Pagado' }, { v: '0', l: 'Por pagar' }], e.pagado, '¿Ya se pagó?')}
@@ -1213,6 +1244,14 @@ const pantalla = {
       c.render();
     },
     abrirDet(c) { c.estado.detAbierto = true; c.render(); },
+    'evento-cambiar'(c) {
+      // Recorre: sin evento → cada evento que incluye la fecha → sin evento.
+      const e = c.estado;
+      const l = eventosDisponibles(c).map((x) => x.id);
+      const i = l.indexOf(e.evento);
+      e.evento = i < 0 ? (l[0] || '') : (l[i + 1] || '');
+      c.render();
+    },
     alternarPagado(c) {
       const e = c.estado;
       e.pagado = e.pagado === '1' ? '0' : '1';
@@ -1438,6 +1477,11 @@ const pantalla = {
         // La foto se une al gasto (en cuotas o cada mes, a la primera cuota).
         const gid = !e.id && (e.modalidad === 'Cuotas' || e.modalidad === 'Recurrente') ? L.idGastoDePlan(id, 0) : (e.id || id);
         guardarAdjuntos(e, gid, nombreFoto, e.id || null);
+        // 3.10 · Marca (o quita) el gasto en un evento; si es un plan nuevo, todas sus cuotas.
+        if (e.evento || e.eventoOrig) {
+          const ids = !e.id && (e.modalidad === 'Cuotas' || e.modalidad === 'Recurrente') ? (L.idx(st.foto()).gastosPorPlan.get(id) || []).map((x) => x.id) : [e.id || id];
+          if (e.evento !== e.eventoOrig || !e.id) ops.marcarEnEvento(ids, e.evento || null);
+        }
         const n = Math.floor(num(e.nroCuotas));
         const texto = e.id ? (cambiosPlan?.terminar ? 'Listo: deja de repetirse después de este mes' : e.pagado !== e.pagadoOrig ? (e.pagado === '1' ? 'Marcado como pagado' : 'Marcado como por pagar') : 'Cambios guardados')
           : e.modalidad === 'Cuotas' ? `Se programaron ${n} cuotas` : e.modalidad === 'Recurrente' ? (monto > 0 ? 'Gasto mensual programado' : 'Recordatorio mensual sin monto: complétalo cuando llegue el recibo') : e.pagado === '1' ? 'Gasto guardado como pagado' : 'Guardado como por pagar: te lo recordamos en Inicio';

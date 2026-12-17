@@ -93,7 +93,20 @@ export function config(S, clave, defecto) {
   const r = S.Config.find((c) => c.clave === clave);
   return r && r.valor !== '' ? r.valor : defecto;
 }
-export const umbral = (S) => num(config(S, 'umbral_alerta', 80)) || 80;
+export const umbral = (S) => (alertas(S).on1 ? alertas(S).n1 : alertas(S).on2 ? alertas(S).n2 : 101);
+/**
+ * 3.10 · Alertas en tres niveles (Config «alertas»): n1 (80 %), n2 (90 %) y al pasar el 100 %, cada uno se puede apagar.
+ * Compatibilidad: si no existe, n1 sale de «umbral_alerta».
+ */
+export function alertas(S) {
+  return cache(S, 'alertas', () => {
+    let a = {};
+    try { a = JSON.parse(config(S, 'alertas', '{}')) || {}; } catch { a = {}; }
+    const n1 = Math.min(99, Math.max(1, num(a.n1) || num(config(S, 'umbral_alerta', 80)) || 80));
+    const n2 = Math.min(99, Math.max(n1, num(a.n2) || 90));
+    return { n1, n2, on1: a.on1 !== false, on2: a.on2 !== false, on100: a.on100 !== false };
+  });
+}
 
 export function nombreDuplicado(rows, nombre, exceptoId) {
   const n = norm(nombre);
@@ -242,8 +255,8 @@ export function naturaleza(S, g) {
 
 /* ---------------------------------------------------- Presupuesto/topes --- */
 
-/** Tope de una categoría en un mes: el del mes, si no el último anterior, si no el sugerido. 0 = sin tope. */
-export function tope(S, mes, catId) {
+/** Tope escrito por el hogar: el del mes, si no el último anterior, si no el sugerido. 0 = sin tope. */
+export function topeManual(S, mes, catId) {
   const filas = (idx(S).presupuestoPorCat.get(catId) || []).filter((p) => p.mes <= mes);
   if (filas.length) {
     const f = filas.reduce((a, b) => (b.mes > a.mes ? b : a));
@@ -257,23 +270,225 @@ export function topeExplicito(S, mes, catId) {
 }
 
 export function presupuestoMes(S, mes) {
-  return r2(categorias(S).reduce((a, c) => a + tope(S, mes, c.id), 0));
+  return cache(S, `pres:${mes}`, () => r2(categorias(S).reduce((a, c) => a + tope(S, mes, c.id), 0) + eventos(S).reduce((a, ev) => a + eventoMes(ev, mes), 0)));
 }
 
-export function estadoUso(usado, t, um) {
+/* ------------------------------------------------ 3.10 · Presupuesto por bloques --- */
+
+/** Bloque de una categoría: ahorro, fijo o variable. */
+export const bloqueCat = (c) => (c?.naturaleza === 'Ahorro' || norm(c?.grupo || '') === 'ahorro' ? 'ahorro' : c?.tipo === 'Fijo' ? 'fijo' : 'variable');
+
+/** Pagos programados (de un plan) del mes en una categoría, sin anulados ni los marcados en un evento. */
+export function programadosCat(S, mes, catId) {
+  return cache(S, `prog:${mes}:${catId}`, () => {
+    const enEv = idsEnEventos(S);
+    const items = gastosMes(S, mes).filter((g) => g.categoria_id === catId && g.plan_id && !enEv.has(g.id)).map((g) => {
+      const plan = idx(S).plan.get(g.plan_id);
+      return { g, plan, monto: num(g.monto_soles), doble: !!plan && factorMes(plan.meses_dobles, mes) === 2, fijo: plan?.tipo === 'Fijo' || g.tipo === 'Fijo' };
+    });
+    return { items, total: r2(items.reduce((a, x) => a + x.monto, 0)) };
+  });
+}
+
+/** Promedio de lo pagado (confirmado) en la categoría en los últimos 3 meses con movimiento, redondeado hacia arriba a 10. */
+export function promedioCat(S, mes, catId) {
+  return cache(S, `prom:${mes}:${catId}`, () => {
+    const meses = [1, 2, 3].map((n) => sumarMeses(mes, -n)).filter((m) => gastosMes(S, m, [ESTADO.CONF]).length);
+    if (!meses.length) return 0;
+    const t = meses.reduce((a, m) => a + gastosMes(S, m, [ESTADO.CONF]).filter((g) => g.categoria_id === catId).reduce((b, g) => b + num(g.monto_soles), 0), 0) / meses.length;
+    return t > 0 ? Math.ceil(t / 10) * 10 : 0;
+  });
+}
+
+/**
+ * ¿El monto de este fijo cambia mes a mes? Sí si no tiene pagos programados, si alguno está marcado «Variable»
+ * (luz, gas) o si alguno no tiene monto definido. Un plan de monto fijo (hipoteca, Netflix) no usa el promedio,
+ * para que un mes doble no infle los meses siguientes.
+ */
+export const fijoVaria = (S, mes, catId) => { const p = programadosCat(S, mes, catId); return !p.items.length || p.items.some((x) => x.plan?.tipo === 'Variable' || !(num(x.g.monto) > 0)); };
+/** Fijo calculado: lo programado del mes (con meses dobles); si el monto varía, el mayor entre eso y el promedio de 3 meses. */
+export const topeCalculado = (S, mes, catId) => r2(Math.max(programadosCat(S, mes, catId).total, fijoVaria(S, mes, catId) ? promedioCat(S, mes, catId) : 0));
+/** Cuotas marcadas «Fijo» dentro de una categoría variable: se presupuestan en el bloque Fijos. */
+export const cuotasFijasCat = (S, mes, catId) => r2(programadosCat(S, mes, catId).items.filter((x) => x.fijo).reduce((a, x) => a + x.monto, 0));
+
+/**
+ * Tope efectivo del mes (lo que usan alertas, resumen e Inicio):
+ *  - fijo: el mayor entre el escrito a mano y el calculado;
+ *  - variable: el escrito a mano + las cuotas fijas de esa categoría;
+ *  - ahorro: el escrito a mano.
+ */
+export function tope(S, mes, catId) {
+  return cache(S, `tope:${mes}:${catId}`, () => {
+    const c = categoria(S, catId);
+    const man = topeManual(S, mes, catId);
+    const b = bloqueCat(c);
+    if (b === 'fijo') return r2(Math.max(man, topeCalculado(S, mes, catId)));
+    if (b === 'variable') return r2(man + cuotasFijasCat(S, mes, catId));
+    return man;
+  });
+}
+
+/** Presupuesto del mes por bloques, para la pantalla de Presupuesto. */
+export function presupuestoBloques(S, mes) {
+  return cache(S, `bloques:${mes}`, () => {
+    const r = resumenMes(S, mes);
+    const uso = new Map(r.porCategoria.map((f) => [f.cat.id, f]));
+    const out = { fijos: { filas: [], cuotas: [], total: 0 }, variables: { filas: [], total: 0 }, ahorro: { filas: [], total: 0 }, eventos: { lista: [], total: 0 } };
+    categorias(S).forEach((c) => {
+      const b = bloqueCat(c);
+      const man = topeManual(S, mes, c.id);
+      const p = programadosCat(S, mes, c.id);
+      const u = uso.get(c.id) || { usado: 0, estado: 'sin_tope' };
+      if (b === 'fijo') {
+        const calc = topeCalculado(S, mes, c.id);
+        const prom = fijoVaria(S, mes, c.id) ? promedioCat(S, mes, c.id) : 0;
+        const ef = r2(Math.max(man, calc));
+        const planes = [...new Map(p.items.filter((x) => x.plan).map((x) => [x.plan.id, x])).values()];
+        out.fijos.filas.push({ cat: c, man, calc, prom, programado: p.total, efectivo: ef, usaManual: man > calc + 0.004, n: planes.length, dobles: p.items.filter((x) => x.doble).map((x) => x.plan?.descripcion || x.g.nota), planes: planes.map((x) => x.plan.descripcion || x.g.nota), usado: u.usado, estado: u.estado });
+        out.fijos.total += ef;
+      } else if (b === 'variable') {
+        const cuotas = p.items.filter((x) => x.fijo);
+        cuotas.forEach((x) => out.fijos.cuotas.push({ cat: c, nota: x.plan?.descripcion || x.g.nota, monto: x.monto, doble: x.doble, cuota: x.plan?.modalidad === 'Cuotas' && x.g.nro_cuota ? `${x.g.nro_cuota}/${x.plan.nro_cuotas}` : '' }));
+        const cu = r2(cuotas.reduce((a, x) => a + x.monto, 0));
+        out.fijos.total += cu;
+        out.variables.filas.push({ cat: c, man, cuotas: cu, usado: u.usado, estado: u.estado, sugerido: promedioCat(S, mes, c.id) });
+        out.variables.total += man;
+      } else {
+        out.ahorro.filas.push({ cat: c, man, usado: u.usado });
+        out.ahorro.total += man;
+      }
+    });
+    eventos(S).forEach((ev) => {
+      const m = eventoMes(ev, mes);
+      if (!m && !(ev.desde <= `${mes}-31` && ev.hasta >= `${mes}-01`)) return;
+      const u = usoEvento(S, ev);
+      out.eventos.lista.push({ ev, mes: m, ...u });
+      out.eventos.total += m;
+    });
+    ['fijos', 'variables', 'ahorro', 'eventos'].forEach((k) => { out[k].total = r2(out[k].total); });
+    out.total = r2(out.fijos.total + out.variables.total + out.ahorro.total + out.eventos.total);
+    out.ingreso = ingresoMes(S, mes);
+    out.sinAsignar = r2(out.ingreso - out.total);
+    return out;
+  });
+}
+
+/* ---- 3.10 · Eventos y temporadas (guardados en Config, clave «evento:<id>», sin columnas nuevas) ---- */
+
+/** Eventos vigentes (no borrados). Cada uno: { id, nombre, desde, hasta, total, cats[], reparto{mes:monto}|null, gastos[] } */
+export function eventos(S) {
+  return cache(S, 'eventos', () => S.Config.filter((r) => String(r.clave || '').startsWith('evento:') && r.valor).map((r) => {
+    try { const e = JSON.parse(r.valor); return e && !e.borrado ? { cats: [], gastos: [], reparto: null, ...e, id: e.id || r.clave.slice(7) } : null; } catch { return null; }
+  }).filter(Boolean).sort((a, b) => String(a.desde).localeCompare(String(b.desde))));
+}
+export const evento = (S, id) => eventos(S).find((e) => e.id === id) || null;
+
+/** Meses que abarca un evento. */
+export const mesesEvento = (ev) => (ev.desde && ev.hasta && ev.desde <= ev.hasta ? rangoMeses(ev.desde.slice(0, 7), ev.hasta.slice(0, 7)) : []);
+
+/** Reparto automático: el total en proporción a los días del evento que caen en cada mes. */
+export function repartoAuto(ev) {
+  const meses = mesesEvento(ev);
+  if (!meses.length) return {};
+  const dias = meses.map((m) => {
+    const ini = m === ev.desde.slice(0, 7) ? Number(ev.desde.slice(8, 10)) : 1;
+    const fin = m === ev.hasta.slice(0, 7) ? Number(ev.hasta.slice(8, 10)) : diasEnMes(m);
+    return Math.max(0, fin - ini + 1);
+  });
+  const tot = dias.reduce((a, b) => a + b, 0) || 1;
+  const out = {};
+  let acum = 0;
+  meses.forEach((m, i) => { const v = i === meses.length - 1 ? r2(num(ev.total) - acum) : r2(num(ev.total) * dias[i] / tot); out[m] = v; acum = r2(acum + v); });
+  return out;
+}
+/** Lo que el evento suma al presupuesto de un mes. */
+export const eventoMes = (ev, mes) => num((ev.reparto && ev.reparto[mes] !== undefined ? ev.reparto : repartoAuto(ev))[mes]);
+
+/** Ids de gastos marcados en algún evento. */
+export function idsEnEventos(S) {
+  return cache(S, 'idsEv', () => new Set(eventos(S).flatMap((e) => e.gastos || [])));
+}
+export const eventoDeGasto = (S, gid) => eventos(S).find((e) => (e.gastos || []).includes(gid)) || null;
+/** Eventos cuyas fechas incluyen `fecha` (para ofrecer marcarlo al registrar). */
+export const eventosEnFecha = (S, fecha) => eventos(S).filter((e) => e.desde <= fecha && fecha <= e.hasta);
+
+/** Avance del evento: gastado (confirmado + por pagar) de sus gastos marcados, total y por mes. */
+export function usoEvento(S, ev) {
+  return cache(S, `usoEv:${ev.id}:${(ev.gastos || []).length}`, () => {
+    const porMes = {};
+    let usado = 0;
+    (ev.gastos || []).forEach((id) => {
+      const g = idx(S).gasto.get(id);
+      if (!g || g.estado === ESTADO.ANUL || Number(g.eliminado) === 1) return;
+      const v = num(g.monto_soles);
+      usado += v;
+      porMes[g.mes] = r2((porMes[g.mes] || 0) + v);
+    });
+    usado = r2(usado);
+    return { usado, porMes, pct: num(ev.total) > 0 ? usado / num(ev.total) * 100 : 0, n: (ev.gastos || []).length };
+  });
+}
+
+/** Carga de los próximos n meses: fijos (con cuotas y dobles) y eventos, para anticipar los meses pesados. */
+export function proximosMeses(S, desde, n = 12) {
+  return rangoMeses(desde, sumarMeses(desde, n - 1)).map((mes) => {
+    const b = presupuestoBloques(S, mes);
+    const dobles = [...new Set(b.fijos.filas.flatMap((f) => f.dobles).concat(b.fijos.cuotas.filter((x) => x.doble).map((x) => x.nota)))];
+    return { mes, fijos: b.fijos.total, eventos: b.eventos.total, total: r2(b.fijos.total + b.eventos.total), dobles, eventosLista: b.eventos.lista.map((x) => x.ev.nombre) };
+  });
+}
+
+/* ---- 3.10 · Revisión de clasificaciones ---- */
+/** Hallazgos: categorías o pagos programados que probablemente están mal clasificados. */
+export function revisionClasificaciones(S) {
+  return cache(S, 'revision', () => {
+    const out = [];
+    const cats = categorias(S);
+    let descartadas = [];
+    try { descartadas = JSON.parse(config(S, 'revision_descartadas', '[]')) || []; } catch { descartadas = []; }
+    const fuera = (k) => descartadas.includes(k);
+    cats.forEach((c) => {
+      const k = `nat:${c.id}`;
+      if (c.tipo === 'Fijo' && c.naturaleza === 'Deseo' && !/ocio|suscrip|entreten/.test(norm(c.grupo || '')) && !fuera(k))
+        out.push({ k, tipo: 'naturaleza', cat: c, titulo: `${c.nombre} figura como «Deseo»`, texto: 'Es un pago fijo; como «Necesidad» se suma bien a los gastos esenciales y al fondo de emergencia.', opciones: [{ l: 'Cambiar a Necesidad', v: 'Necesidad' }] });
+    });
+    planesActivos(S).filter((p) => p.estado === 'Activo').forEach((p) => {
+      const cat = categoria(S, p.categoria_id);
+      const otra = cats.find((c) => c.id !== p.categoria_id && norm(c.nombre) === norm(p.descripcion || ''));
+      const k1 = `plancat:${p.id}`;
+      if (otra && !fuera(k1)) out.push({ k: k1, tipo: 'plan-categoria', plan: p, cat, otra, titulo: `«${p.descripcion}» se paga en ${cat?.nombre || '(sin categoría)'}`, texto: `Existe la categoría ${otra.nombre} (${otra.tipo}). Hoy suma al tope de ${cat?.nombre || 'otra categoría'}.`, opciones: [{ l: `Mover a ${otra.nombre}`, v: otra.id }] });
+      const k2 = `plantipo:${p.id}`;
+      if (!(otra && !fuera(k1)) && p.modalidad === 'Recurrente' && cat && p.tipo && cat.tipo && p.tipo !== cat.tipo && !fuera(k2))
+        out.push({ k: k2, tipo: 'plan-tipo', plan: p, cat, titulo: `${p.descripcion}: el pago dice «${p.tipo}» y la categoría «${cat.tipo}»`, texto: 'Elige uno para que cuente en el mismo bloque del presupuesto.', opciones: [{ l: 'Fijo', v: 'Fijo' }, { l: 'Variable', v: 'Variable' }] });
+    });
+    return out;
+  });
+}
+
+export function estadoUso(usado, t, um, um2 = null) {
   if (!(t > 0)) return 'sin_tope';
   if (usado > t + 0.004) return 'excede';
+  if (um2 && um2 <= 100 && usado >= t * um2 / 100) return 'cerca';
   if (usado >= t * um / 100) return 'aviso';
   return 'ok';
 }
+/** Estado con los tres niveles configurados (el 90 % solo si está activo). */
+export const estadoAlerta = (S, usado, t, catId = null) => {
+  const a = alertas(S);
+  const e = estadoUso(usado, t, umbral(S), a.on2 ? a.n2 : null);
+  // En los fijos, llegar al 100 % es lo esperado (se pagó lo programado): solo avisa si se pasa.
+  if (catId && (e === 'aviso' || e === 'cerca') && bloqueCat(categoria(S, catId)) === 'fijo') return 'ok';
+  return e;
+};
 
 /** Regla 11: confirmado + programado del mes + el gasto nuevo, contra el tope. */
 export function usoCategoria(S, mes, catId, { extra = 0, excluirId = null, pid = null } = {}) {
-  const usado = r2(gastosMes(S, mes).filter((g) => g.categoria_id === catId && g.id !== excluirId)
+  const enEv = idsEnEventos(S);
+  const usado = r2(gastosMes(S, mes).filter((g) => g.categoria_id === catId && g.id !== excluirId && !enEv.has(g.id))
     .reduce((a, g) => a + montoPara(S, g, pid), 0) + extra);
   let t = tope(S, mes, catId);
   if (pid) t = r2(t * num(participacion(S, mes)[pid]) / 100);
-  return { usado, tope: t, pct: t > 0 ? (usado / t) * 100 : 0, estado: estadoUso(usado, t, umbral(S)) };
+  return { usado, tope: t, pct: t > 0 ? (usado / t) * 100 : 0, estado: estadoAlerta(S, usado, t, catId) };
 }
 
 /**
@@ -329,9 +544,11 @@ export function resumenMes(S, mes, pid = null) {
     const gs = gastosMes(S, mes);
     let gastado = 0, comprometido = 0;
     const porCat = new Map();
+    const enEv = idsEnEventos(S);
     gs.forEach((g) => {
       const m = montoPara(S, g, pid);
       if (g.estado === ESTADO.CONF) gastado += m; else comprometido += m;
+      if (enEv.has(g.id)) return; // 3.10: los gastos marcados en un evento cuentan contra el evento, no contra el tope de su categoría
       const c = porCat.get(g.categoria_id) || { gastado: 0, comprometido: 0 };
       if (g.estado === ESTADO.CONF) c.gastado += m; else c.comprometido += m;
       porCat.set(g.categoria_id, c);
@@ -344,7 +561,7 @@ export function resumenMes(S, mes, pid = null) {
         const v = porCat.get(c.id) || { gastado: 0, comprometido: 0 };
         const t = r2(tope(S, mes, c.id) * factor);
         const usado = r2(v.gastado + v.comprometido);
-        return { cat: c, gastado: r2(v.gastado), comprometido: r2(v.comprometido), usado, tope: t, pct: t > 0 ? usado / t * 100 : 0, estado: estadoUso(usado, t, um) };
+        return { cat: c, gastado: r2(v.gastado), comprometido: r2(v.comprometido), usado, tope: t, pct: t > 0 ? usado / t * 100 : 0, estado: estadoAlerta(S, usado, t, c.id), um };
       });
     const presupuesto = r2(presupuestoMes(S, mes) * factor);
     const ingreso = ingresoMes(S, mes, pid);

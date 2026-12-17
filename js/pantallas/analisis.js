@@ -108,7 +108,7 @@ function vistaTendencias(c, cab) {
         <h2 class="h2">Gasto por categoría frente al tope</h2>
         ${cats.length ? cats.map((f) => `<div class="catrow">
           <div class="split sm"><span>${puntoCat(f.cat)} ${esc(f.cat.nombre)}</span><span class="${f.estado === 'excede' ? 'bad-t' : 'muted'}">${dinero0(f.usado)}${f.tope > 0 ? ' / ' + dinero0(f.tope) : ''}</span></div>
-          ${f.tope > 0 ? barraMeta(f.pct, 100, f.estado === 'excede' ? 'bad' : f.estado === 'aviso' ? 'warn' : 'ok') : ''}
+          ${f.tope > 0 ? barraMeta(f.pct, 100, f.estado === 'excede' ? 'bad' : (f.estado === 'aviso' || f.estado === 'cerca') ? 'warn' : 'ok') : ''}
         </div>`).join('') : '<p class="muted sm">Sin gastos este mes.</p>'}
       </section>
 
@@ -139,7 +139,7 @@ function masIndicadores(c, pid) {
   const celda = (v) => {
     if (!v) return '<div class="hm none">·</div>';
     if (v.pct === null) return `<div class="hm none" title="Sin tope">${esc(fmt0(v.usado).replace('S/ ', ''))}</div>`;
-    const cl = v.estado === 'excede' ? 'bad' : v.estado === 'aviso' ? 'warn' : 'ok';
+    const cl = v.estado === 'excede' ? 'bad' : (v.estado === 'aviso' || v.estado === 'cerca') ? 'warn' : 'ok';
     return `<div class="hm ${cl}">${v.estado === 'excede' ? '▲' : ''}${Math.round(v.pct)}</div>`;
   };
 

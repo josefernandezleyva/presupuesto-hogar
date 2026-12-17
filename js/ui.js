@@ -134,7 +134,7 @@ export function segmentado(k, opciones, sel, label = '') {
     `<button type="button" class="${String(o.v) === String(sel) ? 'on' : ''}" data-a="set" data-k="${esc(k)}" data-v="${esc(o.v)}" aria-pressed="${String(o.v) === String(sel)}">${esc(o.l)}</button>`).join('')}</div>`;
 }
 
-const CLASE_ESTADO = { ok: 'ok', aviso: 'warn', excede: 'bad', sin_tope: 'ok' };
+const CLASE_ESTADO = { ok: 'ok', aviso: 'warn', cerca: 'warn', excede: 'bad', sin_tope: 'ok' };
 export function barra(pct, estado = 'ok', extra = '') {
   const w = Math.max(0, Math.min(100, pct || 0));
   return `<div class="track" role="img" aria-label="${Math.round(pct || 0)} %">

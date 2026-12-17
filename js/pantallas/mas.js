@@ -108,79 +108,6 @@ const ingresos = {
   }
 };
 
-/* -------------------------------------------------------- Presupuesto --- */
-
-/** 3.5 · Suma de los topes y, si hay ingresos, cuánto queda sin asignar (P6), mientras se escriben. */
-function sumaTopesHtml(S, mes, suma) {
-  const ing = L.ingresoMes(S, mes);
-  if (!(ing > 0)) return `Presupuesto del mes: <strong>${esc(fmt0(suma))}</strong>`;
-  const libre = ing - suma;
-  return `Presupuesto del mes: <strong>${esc(fmt0(suma))}</strong> de ${esc(fmt0(ing))} de ingresos ·
-    <span class="${libre < -0.004 ? 'bad-t' : 'ok-t'}">${libre < -0.004 ? `${esc(fmt0(-libre))} por encima de los ingresos` : `${esc(fmt0(libre))} sin asignar`}</span>`;
-}
-
-const presupuesto = {
-  vista(c) {
-    const { S, mes, estado: e, admin } = c;
-    const cats = L.categorias(S);
-    const r = L.resumenMes(S, mes);
-    const sug = L.topesSugeridos(S, mes);
-    let suma = 0;
-    let distintos = 0;
-    const filas = cats.map((cat) => {
-      const k = 't_' + cat.id;
-      if (e[k] === undefined) e[k] = String(L.tope(S, mes, cat.id) || '');
-      suma += num(parseMonto(e[k]) || 0);
-      const uso = r.porCategoria.find((f) => f.cat.id === cat.id);
-      const propio = !!L.topeExplicito(S, mes, cat.id);
-      const s = sug.porCat.get(cat.id);
-      const difiere = s && Math.abs(s - (parseMonto(e[k]) || 0)) > 0.5;
-      if (difiere) distintos++;
-      return `<div class="frow tope34"><label class="row-m" for="${k}"><span class="row-t">${esc(cat.nombre)}</span><span class="row-s">${uso?.usado ? 'Lleva ' + esc(fmt0(uso.usado)) : 'Sin gasto'}${!propio && L.tope(S, mes, cat.id) ? ' · viene de un mes anterior' : ''}</span>
-        ${difiere && admin ? `<button type="button" class="chip sug-tope" data-a="usar-tope" data-id="${esc(cat.id)}" aria-label="Usar el promedio ${esc(fmt0(s))} para ${esc(cat.nombre)}">Promedio ${esc(fmt0(s))} · usar</button>` : ''}</label>
-        <span class="pct-w">S/ <input id="${k}" class="inl num" data-f="${k}" inputmode="decimal" placeholder="Sin tope" value="${esc(e[k])}" ${admin ? '' : 'disabled'}></span></div>`;
-    });
-    return `${encabezado({ titulo: 'Presupuesto y topes' })}
-    <main class="pad">
-      ${barraMes(mes)}
-      <p class="muted sm">El tope de cada categoría se mantiene en los meses siguientes hasta que lo cambies. El presupuesto del mes es la suma de los topes. Las alertas salen al ${L.umbral(S)} % del tope.</p>
-      ${!admin ? alerta('info', 'Solo el administrador cambia los topes') : ''}
-      ${admin && distintos ? `<section class="card sug34">${placa('regla', '#2F5D8A', 36)}<div class="row-m"><span class="row-t">Topes sugeridos</span><span class="row-s">Según lo que pagaron en ${sug.meses === 1 ? 'el mes anterior' : `los últimos ${sug.meses} meses`} (promedio por categoría, redondeado).</span></div><button type="button" class="btn sec mini" data-a="usar-topes">Usar todos</button></section>` : ''}
-      <section class="card list">${filas.join('')}</section>
-      <p class="sum-l" id="sumaTopes">${sumaTopesHtml(S, mes, suma)}</p>
-      ${admin ? '<div class="actions"><button class="btn pri" data-a="guardar">Guardar topes</button></div>' : ''}
-    </main>`;
-  },
-  alCambiarMes(c) { Object.keys(c.estado).forEach((k) => delete c.estado[k]); },
-  alEscribir(c) {
-    const suma = L.categorias(c.S).reduce((a, cat) => a + (parseMonto(c.estado['t_' + cat.id]) || 0), 0);
-    const el = document.getElementById('sumaTopes');
-    if (el) el.innerHTML = sumaTopesHtml(c.S, c.mes, suma);
-  },
-  acciones: {
-    'usar-tope'(c, d) {
-      const s = L.topesSugeridos(c.S, c.mes).porCat.get(d.id);
-      if (s) { c.estado['t_' + d.id] = String(s); c.render(); }
-    },
-    'usar-topes'(c) {
-      const sug = L.topesSugeridos(c.S, c.mes);
-      let n = 0;
-      sug.porCat.forEach((v, id) => { if (L.categoria(c.S, id) && L.activo(L.categoria(c.S, id))) { c.estado['t_' + id] = String(v); n++; } });
-      c.render();
-      c.avisar(n === 1 ? '1 tope sugerido: revísalo y toca Guardar' : `${n} topes sugeridos: revísalos y toca Guardar`);
-    },
-    guardar(c) {
-      const topes = {};
-      L.categorias(c.S).forEach((cat) => {
-        const v = parseMonto(c.estado['t_' + cat.id]) || 0;
-        if (Math.abs(v - L.tope(c.S, c.mes, cat.id)) > 0.004 || !L.topeExplicito(c.S, c.mes, cat.id)) topes[cat.id] = v;
-      });
-      ops.guardarTopes(c.mes, topes);
-      c.avisar('Topes guardados');
-    }
-  }
-};
-
 /* ------------------------------------------------------ Tipo de cambio --- */
 
 const cambio = {
@@ -245,11 +172,8 @@ const ajustes = {
         <div class="split gap"><button class="btn sec" data-a="compartir">${icono('compartir', 18)} Compartir</button><button class="btn sec" data-a="copiar">${icono('copiar', 18)} Copiar</button></div>
         <p class="xs muted">El enlace incluye el código del hogar: compártelo solo con tu familia.</p>
       </section>` : ''}
-      ${admin ? `<h3 class="dia">Alertas</h3>
-      <section class="card stack">
-        <label class="frow"><span class="muted">Avisar al llegar al</span><span class="pct-w"><input class="inl pct" data-f="umbral" inputmode="numeric" value="${esc(c.estado.umbral ?? L.umbral(S))}"> % del tope</span></label>
-        <button class="btn sec" data-a="umbral">Guardar</button>
-      </section>` : ''}
+      <h3 class="dia">Alertas</h3>
+      <section class="card list">${fila({ izq: icono('alerta', 22), titulo: 'Alertas de topes', sub: (() => { const a = L.alertas(S); return [a.on1 ? a.n1 + ' %' : '', a.on2 ? a.n2 + ' %' : '', a.on100 ? 'al pasar el 100 %' : ''].filter(Boolean).join(' · ') || 'Apagadas'; })(), der: flecha, href: '#/alertas' })}</section>
       ${!standalone ? `<h3 class="dia">Instalar en el iPhone</h3><section class="card"><p class="sm">En Safari, toca Compartir ${icono('compartir', 16)} y luego «Agregar a inicio». La app se abre como cualquier otra y funciona sin conexión.</p></section>` : ''}
       <h3 class="dia">Este celular</h3>
       <section class="card stack">
@@ -527,5 +451,5 @@ const diagvoz = {
   }
 };
 
-export default { mas: menu, ingresos, presupuesto, cambio, ajustes, apariencia, diagvoz };
+export default { mas: menu, ingresos, cambio, ajustes, apariencia, diagvoz };
 export { r2, SIMBOLO, mesActual };
